@@ -137,20 +137,21 @@ def install_fonts(data_dir: Path):
 class JsApi:
     """Called from the page as window.pywebview.api.<name>(…)."""
 
-    def choose_save_path(self, suggested_name, folder):
-        """Windows "Save As" box for a Word file. Returns the chosen path, or "" if cancelled."""
+    def choose_save_path(self, suggested_name, folder, kind="docx"):
+        """Windows "Save As" box for a Word file (kind "docx") or a bill (kind "pdf").
+        Returns the chosen path, or "" if cancelled."""
         import webview
 
+        ext, label = (".pdf", "PDF document (*.pdf)") if kind == "pdf" else (".docx", "Word document (*.docx)")
         dialog = getattr(getattr(webview, "FileDialog", None), "SAVE", None) or webview.SAVE_DIALOG
         start = folder if folder and Path(folder).is_dir() else str(Path.home() / "Documents")
         result = webview.windows[0].create_file_dialog(
-            dialog, directory=start, save_filename=suggested_name or "transcript.docx",
-            file_types=("Word document (*.docx)",))
+            dialog, directory=start, save_filename=suggested_name or ("bill" + ext), file_types=(label,))
         if not result:
             return ""
         path = result if isinstance(result, str) else result[0]
-        if not path.lower().endswith(".docx"):
-            path += ".docx"
+        if not path.lower().endswith(ext):
+            path += ext
         return path
 
 
@@ -206,6 +207,21 @@ def selftest() -> int:
     job = Job(title="Self test", interview_type="IDI", duration_seconds=3, status="done",
               segments=[{"start": 0.0, "speaker": "Respondent", "bn": "পরীক্ষা"}], original_filename="t.mp3")
     assert len(report.build_docx(job).getvalue()) > 5000
+
+    from invoices.models import Invoice, InvoiceItem
+    from invoices.pdf import build_pdf
+
+    import datetime
+
+    bill = Invoice.objects.create(number="SELFTEST-1", client_name="Self test", rate_bn=10, rate_bn_en=12,
+                                  issue_date=datetime.date.today())
+    InvoiceItem.objects.create(invoice=bill, position=1, title="ঢাকা সাক্ষাৎকার", filename="t.mp3",
+                               service="bn", duration_seconds=65, minutes=2, rate=10, amount=20)
+    bill.recalculate()
+    bill.save()
+    pdf = build_pdf(bill)
+    assert pdf[:4] == b"%PDF" and len(pdf) > 10000, "could not make a bill PDF"
+    bill.delete()
     print(f"{APP_NAME} {settings.APP_VERSION} self-test OK")
     return 0
 
@@ -220,6 +236,9 @@ def run_window():
     from desktop.notify import on_app_start
 
     on_app_start()  # welcome note, and a note for any job that was cut off when the app closed
+    from desktop.updater import clean_old_installers
+
+    clean_old_installers()  # the installer of an update that already ran
     port = free_port()
     start_server(port)
     url = f"http://127.0.0.1:{port}/"

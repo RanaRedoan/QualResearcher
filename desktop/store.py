@@ -13,7 +13,10 @@ from pathlib import Path
 from django.conf import settings
 
 _lock = threading.Lock()
-TEXT_FIELDS = ("name", "export_dir", "english_words", "default_key")
+TEXT_FIELDS = ("name", "export_dir", "english_words", "default_key",
+               # printed on bills
+               "provider_name", "provider_tagline", "provider_email", "provider_phone", "payment_details",
+               "invoice_prefix")
 
 
 def _path() -> Path:
@@ -120,6 +123,19 @@ def api_key(key_id: str = "") -> str:
         if entry:
             return entry["key"]
     return settings.GEMINI_API_KEY
+
+
+def provider() -> dict:
+    """The transcriber's own details for bills (from Settings → Your details for bills)."""
+    cfg = load()
+    return {
+        "name": cfg["provider_name"] or cfg["name"],
+        "tagline": cfg["provider_tagline"] or "Transcription and translation of research interviews",
+        "email": cfg["provider_email"],
+        "phone": cfg["provider_phone"],
+        "payment_details": cfg["payment_details"],
+        "prefix": (cfg["invoice_prefix"] or "QR").strip().upper()[:10],
+    }
 
 
 def export_dir() -> Path:

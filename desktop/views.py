@@ -1,10 +1,8 @@
 """Screens and actions that only exist in the installed desktop app."""
-import json
 import logging
 import os
 import subprocess
 import sys
-import urllib.request
 from pathlib import Path
 
 from django.conf import settings
@@ -17,7 +15,7 @@ from django.views.decorators.http import require_POST
 
 from transcription import runner
 from transcription.models import Job
-from transcription.views import export_file
+from transcription.views import export_file, mark_exported
 
 from . import store
 
@@ -115,6 +113,8 @@ def app_settings(request):
             name=request.POST.get("name", "").strip()[:150],
             english_words=request.POST.get("english_words", "bangla"),
             export_dir="" if not export_dir or export_dir == str(settings.DEFAULT_EXPORT_DIR) else export_dir,
+            **{f: request.POST.get(f, "")[:600] for f in ("provider_name", "provider_tagline", "provider_email",
+                                                         "provider_phone", "payment_details", "invoice_prefix")},
         )
         messages.success(request, "Settings saved.")
         return redirect("desktop_settings")
@@ -218,6 +218,7 @@ def save_word(request, public_id, kind):
             folder.mkdir(parents=True, exist_ok=True)
             target = _unique(folder / filename)
         target.write_bytes(buf.getvalue())
+        mark_exported(job)
     except OSError as exc:
         messages.error(request, f"Could not save the Word file: {exc}. Is it open in Word? Close it, or choose another name.")
         return redirect(job)
@@ -295,39 +296,56 @@ def notifications_read(request):
     return JsonResponse({"ok": True})
 
 
-_update_cache: dict = {}
+@_desktop_only
+def update_check(request):
+    """Is a newer version on GitHub? Checked once per app start; a found update also becomes a notification."""
+    from . import updater
 
+    if request.GET.get("fresh"):
+        updater.forget()
+    result = updater.check()
+    if result.get("update"):
+        from .notify import update_available
 
-def _version_tuple(v):
-    try:
-        return tuple(int(x) for x in v.lstrip("vV").split(".")[:3])
-    except ValueError:
-        return (0,)
+        update_available(result["version"], result["url"])
+        result["busy"] = bool(runner.RUNNING or runner.QUEUED)
+    return JsonResponse(result)
 
 
 @_desktop_only
-def update_check(request):
-    """Is a newer installer on the GitHub Releases page? Checked once per app start."""
-    if not settings.GITHUB_REPO:
-        return JsonResponse({"update": False})
-    if "result" not in _update_cache:
-        result = {"update": False}
-        try:
-            req = urllib.request.Request(
-                f"https://api.github.com/repos/{settings.GITHUB_REPO}/releases/latest",
-                headers={"Accept": "application/vnd.github+json", "User-Agent": "QualResearcher"})
-            with urllib.request.urlopen(req, timeout=5) as resp:  # noqa: S310 — fixed https URL
-                data = json.loads(resp.read().decode("utf-8"))
-            latest = data.get("tag_name", "")
-            if _version_tuple(latest) > _version_tuple(settings.APP_VERSION):
-                result = {"update": True, "version": latest.lstrip("vV"), "url": data.get("html_url", "")}
-                from .notify import update_available
+@require_POST
+def update_later(request):
+    from . import updater
 
-                update_available(result["version"], result["url"])
-        except Exception as exc:  # offline, rate-limited … just say nothing
-            log.info("Update check skipped: %s", exc)
-        _update_cache["result"] = result
-    return JsonResponse(_update_cache["result"])
+    updater.snooze(request.POST.get("version", ""))
+    return JsonResponse({"ok": True})
+
+
+@_desktop_only
+@require_POST
+def update_start(request):
+    from . import updater
+
+    return JsonResponse(updater.start_download())
+
+
+@_desktop_only
+def update_status(request):
+    from . import updater
+
+    return JsonResponse({**updater.status(), "busy": bool(runner.RUNNING or runner.QUEUED)})
+
+
+@_desktop_only
+@require_POST
+def update_install(request):
+    from . import updater
+
+    if runner.RUNNING or runner.QUEUED:
+        return JsonResponse({"ok": False, "error": "A transcription is running. Update when it has finished."},
+                            status=409)
+    result = updater.install()
+    return JsonResponse(result, status=200 if result["ok"] else 400)
 
 
 @_desktop_only

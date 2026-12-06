@@ -26,6 +26,9 @@
     <a href="{% url 'dashboard' %}" class="{% if name == 'dashboard' or name == 'job_detail' %}on{% endif %}">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8"/></svg>
       Transcripts</a>
+    <a href="{% url 'bills' %}" class="{% if request.resolver_match.app_name == 'invoices' or name == 'bills' or name == 'bill_new' or name == 'bill_detail' or name == 'client_new' or name == 'client_edit' %}on{% endif %}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2v20l3-2 3 2 2-2 2 2 3-2 3 2V2l-3 2-3-2-2 2-2-2-3 2z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>
+      Billing</a>
     <a href="{% url 'desktop_settings' %}" class="{% if name == 'desktop_settings' %}on{% endif %}">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
       Settings</a>
@@ -69,6 +72,25 @@
 </main>
 
 <div class="toast" id="toast" hidden role="status" aria-live="polite"></div>
+
+<div class="modal-back" id="upd" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="upd-title">
+    <h2 id="upd-title">A new version is available</h2>
+    <p class="upd-sub" id="upd-sub"></p>
+    <ul class="upd-notes" id="upd-notes"></ul>
+    <p class="upd-keep">Your transcripts, Gemini keys, bills and settings are kept.</p>
+    <div class="upd-progress" id="upd-progress" hidden>
+      <div class="upd-bar"><span id="upd-bar"></span></div>
+      <p class="upd-msg" id="upd-msg"></p>
+    </div>
+    <p class="upd-error" id="upd-error" hidden></p>
+    <div class="modal-actions">
+      <button type="button" class="btn secondary" id="upd-later">Later</button>
+      <a class="btn secondary" id="upd-page" href="#" target="_blank" rel="noopener" hidden>Open download page</a>
+      <button type="button" class="btn" id="upd-now">Update now</button>
+    </div>
+  </div>
+</div>
 
 <footer class="statusbar">
   <span class="sb-item sb-beta" title="Beta version: please report problems">Beta</span>
@@ -153,7 +175,7 @@
       var api = window.pywebview && window.pywebview.api;
       if (!api || !api.choose_save_path) return;     // plain save into the Word files folder
       e.preventDefault();
-      api.choose_save_path(form.dataset.saveName, form.dataset.folder).then(function (path) {
+      api.choose_save_path(form.dataset.saveName, form.dataset.folder, form.dataset.saveKind || "docx").then(function (path) {
         if (!path) return;                           // cancelled
         form.querySelector("[name=target_path]").value = path;
         form.dataset.chosen = "1";
@@ -162,12 +184,76 @@
     });
   });
 
-  // newer version on GitHub?
-  fetch("{% url 'desktop_update' %}").then(function (r) { return r.json(); }).then(function (d) {
-    if (!d.update) return;
-    var u = document.getElementById("sb-update");
-    u.href = d.url; u.textContent = "Version " + d.version + " is available — download"; u.hidden = false;
-  }).catch(function () {});
+  // newer version on GitHub? → status bar link, and a pop-up offering to update now
+  var upd = document.getElementById("upd"), info = null, polling = null;
+  function $(id) { return document.getElementById(id); }
+  function showUpdate(d) {
+    info = d;
+    $("upd-title").textContent = "QualResearcher " + d.version + " is available";
+    $("upd-sub").textContent = "You have version {{ APP_VERSION }}." + (d.notes && d.notes.length ? " What's new:" : "");
+    var ul = $("upd-notes"); ul.innerHTML = "";
+    (d.notes || []).forEach(function (t) { var li = document.createElement("li"); li.textContent = t; ul.appendChild(li); });
+    $("upd-page").href = d.url;
+    $("upd-error").hidden = true; $("upd-progress").hidden = true;
+    $("upd-now").hidden = !d.can_install; $("upd-page").hidden = !!d.can_install;
+    $("upd-now").disabled = !!d.busy; $("upd-later").disabled = false;
+    if (d.busy) { $("upd-error").textContent = "A transcription is running. You can update when it has finished."; $("upd-error").hidden = false; }
+    upd.hidden = false;
+  }
+  function failed(msg) {
+    clearInterval(polling);
+    $("upd-progress").hidden = true;
+    $("upd-error").textContent = (msg || "The update did not work.") + " You can download the installer from the download page instead.";
+    $("upd-error").hidden = false;
+    $("upd-page").hidden = false; $("upd-now").hidden = true; $("upd-later").disabled = false;
+  }
+  function post(url) {
+    return fetch(url, {method: "POST", credentials: "same-origin", headers: {"X-CSRFToken": csrf}})
+      .then(function (r) { return r.json(); });
+  }
+  function install() {
+    $("upd-msg").textContent = "Installing… QualResearcher will close and open again by itself in about a minute.";
+    $("upd-bar").style.width = "100%";
+    post("{% url 'desktop_update_install' %}").then(function (r) { if (!r.ok) failed(r.error); }).catch(function () {});
+  }
+  function poll() {
+    fetch("{% url 'desktop_update_status' %}", {credentials: "same-origin"}).then(function (r) { return r.json(); }).then(function (s) {
+      if (s.state === "failed") return failed("The download did not finish (" + (s.error || "network problem") + ").");
+      var pct = s.percent || 0, mb = function (b) { return (b / 1048576).toFixed(1); };
+      $("upd-bar").style.width = pct + "%";
+      $("upd-msg").textContent = "Downloading… " + pct + "%" + (s.total ? " (" + mb(s.done || 0) + " of " + mb(s.total) + " MB)" : "");
+      if (s.state === "ready") {
+        clearInterval(polling);
+        if (s.busy) { $("upd-msg").textContent = "Downloaded. It will install when the running transcription has finished."; return; }
+        install();
+      }
+    }).catch(function () {});
+  }
+  $("upd-now").addEventListener("click", function () {
+    $("upd-now").disabled = true; $("upd-later").disabled = true; $("upd-error").hidden = true;
+    $("upd-progress").hidden = false; $("upd-bar").style.width = "0"; $("upd-msg").textContent = "Starting the download…";
+    post("{% url 'desktop_update_start' %}").then(function (s) {
+      if (s.state === "failed") return failed(s.error);
+      polling = setInterval(poll, 700); poll();
+    }).catch(function () { failed(); });
+  });
+  $("upd-later").addEventListener("click", function () {
+    upd.hidden = true;
+    if (info) { var f = new FormData(); f.append("version", info.version);
+      fetch("{% url 'desktop_update_later' %}", {method: "POST", credentials: "same-origin", headers: {"X-CSRFToken": csrf}, body: f}); }
+  });
+  window.qrCheckUpdates = function (fresh) {
+    return fetch("{% url 'desktop_update' %}" + (fresh ? "?fresh=1" : ""), {credentials: "same-origin"})
+      .then(function (r) { return r.json(); }).then(function (d) {
+        if (!d.update) return d;
+        var u = $("sb-update");
+        u.textContent = "Version " + d.version + " is available"; u.hidden = false;
+        u.onclick = function (e) { e.preventDefault(); showUpdate(d); };
+        if (fresh || !d.snoozed) showUpdate(d);
+        return d;
+      });
+  };
+  qrCheckUpdates(false).catch(function () {});
 })();
 </script>
 {% block scripts %}{% endblock %}

@@ -47,12 +47,27 @@
       </div>
     </section>
 
+    <section class="set-group" id="bills">
+      <h2>Your details for bills</h2>
+      <p class="small muted">Printed at the top of every bill you make in Billing.</p>
+      <div class="form-grid">
+        <div class="field"><label for="id_provider_name">Name on bills</label><input type="text" name="provider_name" id="id_provider_name" value="{{ cfg.provider_name|default:cfg.name }}" maxlength="150"></div>
+        <div class="field"><label for="id_provider_tagline">Line under your name <span class="optional">· optional</span></label><input type="text" name="provider_tagline" id="id_provider_tagline" value="{{ cfg.provider_tagline }}" placeholder="Transcription and translation of research interviews" maxlength="150"></div>
+        <div class="field"><label for="id_provider_email">Email <span class="optional">· optional</span></label><input type="email" name="provider_email" id="id_provider_email" value="{{ cfg.provider_email }}" maxlength="150"></div>
+        <div class="field"><label for="id_provider_phone">Phone <span class="optional">· optional</span></label><input type="text" name="provider_phone" id="id_provider_phone" value="{{ cfg.provider_phone }}" maxlength="40"></div>
+      </div>
+      <div class="field"><label for="id_payment_details">Payment details <span class="optional">· optional, up to 4 lines</span></label>
+        <textarea name="payment_details" id="id_payment_details" rows="3" placeholder="bKash (personal): 01XXXXXXXXX&#10;Bank transfer: account name, number, bank">{{ cfg.payment_details }}</textarea></div>
+      <div class="field" style="max-width:220px"><label for="id_invoice_prefix">Voucher number starts with</label><input type="text" name="invoice_prefix" id="id_invoice_prefix" value="{{ cfg.invoice_prefix|default:'QR' }}" maxlength="10">
+        <div class="help">e.g. QR → QR-2026-0001</div></div>
+    </section>
+
     <section class="set-group">
       <h2>Word files</h2>
       <div class="field">
         <label for="id_export_dir">Save Word files in this folder</label>
         <input type="text" name="export_dir" id="id_export_dir" value="{% if cfg.export_dir %}{{ cfg.export_dir }}{% else %}{{ default_export }}{% endif %}">
-        <div class="help">“Save as Word…” opens a Save box in this folder. The folder you pick there is remembered here.</div>
+        <div class="help">“Save as Word…” and “Save as PDF…” open a Save box in this folder. The folder you pick there is remembered here.</div>
       </div>
     </section>
 
@@ -72,8 +87,9 @@
     <h2>About</h2>
     <p class="small muted">{{ SITE_NAME }} version {{ APP_VERSION }} (beta). {% include "_credit.html" %}.</p>
     <p class="small muted">This is a beta version: transcripts are made by AI and must be checked by a person. If something does not work or looks wrong, <a href="{{ REPORT_MAILTO }}" target="_blank" rel="noopener">email the developer</a> ({{ DEVELOPER_EMAIL }}) and attach the log file from the app's data folder if you can.</p>
-    <p class="small muted">
-      {% if GITHUB_REPO %}<a href="https://github.com/{{ GITHUB_REPO }}/releases/latest" target="_blank" rel="noopener">Check for a newer version</a>.{% endif %}</p>
+    {% if GITHUB_REPO %}<p class="inline-form">
+      <button class="btn secondary sm" type="button" id="check-updates">Check for updates</button>
+      <span class="small muted" id="check-result"></span></p>{% endif %}
     <form method="post" action="{% url 'desktop_reveal' %}" class="inline-form">{% csrf_token %}
       <input type="hidden" name="what" value="data"><input type="hidden" name="next" value="{{ request.get_full_path }}">
       <button class="btn secondary sm" type="submit">Open the app's data folder</button>
@@ -84,6 +100,17 @@
 {% endblock %}
 {% block scripts %}
 <script>
+(function () {
+  var b = document.getElementById("check-updates"), out = document.getElementById("check-result");
+  if (!b) return;
+  b.addEventListener("click", function () {
+    b.disabled = true; out.textContent = "Checking…";
+    window.qrCheckUpdates(true).then(function (d) {
+      out.textContent = d.update ? "Version " + d.version + " is available." : "You have the newest version ({{ APP_VERSION }}).";
+    }).catch(function () { out.textContent = "Could not reach GitHub. Check the internet connection."; })
+      .finally(function () { b.disabled = false; });
+  });
+})();
 document.querySelectorAll("[data-test-key]").forEach(function (b) {
   b.addEventListener("click", function () {
     var id = b.dataset.testKey, out = document.getElementById("kr-" + id), body = new FormData();

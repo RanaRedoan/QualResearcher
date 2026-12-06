@@ -62,6 +62,8 @@ class Job(models.Model):
     live_segments = models.JSONField(default=list, blank=True)
     # desktop app: which saved Gemini key (by its id) this job uses; empty = the default key
     gemini_key_id = models.CharField(max_length=32, blank=True)
+    # first time a Word file was saved or downloaded (home page: "not saved as Word yet")
+    exported_at = models.DateTimeField(null=True, blank=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
     started_at = models.DateTimeField(null=True, blank=True)
@@ -146,8 +148,18 @@ class Job(models.Model):
 
     @property
     def has_english(self):
-        return bool(self.segments) and all(s.get("en") for s in self.segments)
+        spoken = [s for s in self.segments if not s.get("gap") and not s.get("manual")]
+        return bool(spoken) and all(s.get("en") for s in spoken)
 
     @property
     def uncertain_count(self):
-        return sum(1 for s in self.segments if s.get("uncertain"))
+        return sum(1 for s in self.segments if s.get("uncertain") and not s.get("gap"))
+
+    @property
+    def gaps(self):
+        """Stretches Gemini would not transcribe (to be typed by hand)."""
+        return [s for s in self.segments if s.get("gap")]
+
+    @property
+    def gap_count(self):
+        return len(self.gaps)

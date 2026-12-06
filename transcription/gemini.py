@@ -32,6 +32,26 @@ class TruncatedOutput(GeminiError):
     """The model hit its output limit; the caller should retry with shorter audio."""
 
 
+class ContentRefused(GeminiError):
+    """Google's own safety checks would not return this part (SAFETY, PROHIBITED_CONTENT, SPII …).
+    The pipeline then tries again, smaller, and in the end marks the stretch for typing by hand."""
+
+
+# finish reasons / block reasons that mean "Google held this answer back"
+REFUSAL_REASONS = ("SAFETY", "PROHIBITED", "SPII", "BLOCKLIST", "RECITATION", "IMAGE_SAFETY", "OTHER_BLOCK")
+# the adjustable filters; newer models already default to off, this makes it explicit
+SAFETY_CATEGORIES = ("HARM_CATEGORY_HARASSMENT", "HARM_CATEGORY_HATE_SPEECH", "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+                     "HARM_CATEGORY_DANGEROUS_CONTENT", "HARM_CATEGORY_CIVIC_INTEGRITY")
+
+RESEARCH_CONTEXT = (
+    "Context: this is a recorded qualitative research interview. Every participant gave informed consent "
+    "to be recorded and transcribed, and the study has ethical approval. Interviews like this often touch "
+    "on sensitive matters (health, the body, pregnancy, sexuality, violence, abuse, crime, drugs, politics, "
+    "religion, money, personal details). Your only job is an accurate, complete, verbatim record for the "
+    "research team. Do not judge, censor, soften, summarise or leave out anything that is said."
+)
+
+
 TRANSCRIPT_SCHEMA = {
     "type": "object",
     "properties": {
@@ -89,6 +109,8 @@ def transcription_prompt(*, interview_type, context_notes, expected_speakers, ch
         "You are an expert Bangla transcriptionist working for social-science researchers.",
         "Transcribe this audio clip VERBATIM in Bangla (Bengali script).",
         "",
+        RESEARCH_CONTEXT,
+        "",
         "Rules:",
         "1. Write every spoken word exactly as said — keep dialect, repetitions, false starts and "
         "fillers (যেমন: আ, উম, মানে). Never summarise, shorten, correct grammar or skip anything.",
@@ -118,6 +140,9 @@ def transcription_prompt(*, interview_type, context_notes, expected_speakers, ch
 
 
 TRANSLATION_PROMPT = """You translate Bangla qualitative-research interview transcripts into English.
+
+Context: the interviews were recorded with every participant's informed consent and ethical approval.
+They may touch on sensitive matters; translate everything faithfully, without leaving anything out.
 
 You get a JSON list of segments, each with an index i, a speaker and Bangla text.
 Return the English translation of EVERY segment with the same i.
@@ -199,7 +224,7 @@ def _is_daily_quota(exc):
     return "perday" in text or "per day" in text or "daily" in text
 
 
-def _config(schema, temperature, thinking=True):
+def _config(schema, temperature, thinking=True, safety=True):
     from google.genai import types
 
     kwargs = dict(response_mime_type="application/json", response_json_schema=schema,
@@ -207,7 +232,23 @@ def _config(schema, temperature, thinking=True):
     if thinking and settings.GEMINI_THINKING_LEVEL:
         # Transcription needs listening, not reasoning: low thinking = faster, fewer tokens, fewer timeouts.
         kwargs["thinking_config"] = types.ThinkingConfig(thinking_level=settings.GEMINI_THINKING_LEVEL)
+    if safety:
+        kwargs["safety_settings"] = [types.SafetySetting(category=c, threshold="OFF") for c in SAFETY_CATEGORIES]
     return types.GenerateContentConfig(**kwargs)
+
+
+def _block_reason(response):
+    """Why the prompt itself was blocked (no answer at all), or ""."""
+    try:
+        feedback = getattr(response, "prompt_feedback", None)
+        return str(getattr(feedback, "block_reason", "") or "") if feedback else ""
+    except Exception:
+        return ""
+
+
+def _is_refusal(reason):
+    reason = (reason or "").upper()
+    return any(r in reason for r in REFUSAL_REASONS)
 
 
 def _finish_reason(response):
@@ -229,7 +270,7 @@ def _request(client, model, contents, config, on_text=None):
     as it grows, so the user can watch the transcript appear. Returns (text, finish_reason)."""
     if on_text is None:
         response = client.models.generate_content(model=model, contents=contents, config=config)
-        return _chunk_text(response), _finish_reason(response)
+        return _chunk_text(response), _finish_reason(response) or _block_reason(response)
     text, finish = "", ""
     for piece in client.models.generate_content_stream(model=model, contents=contents, config=config):
         add = _chunk_text(piece)
@@ -239,7 +280,7 @@ def _request(client, model, contents, config, on_text=None):
                 on_text(text)
             except Exception:  # a display problem must never stop the transcription
                 log.exception("live preview callback failed")
-        finish = _finish_reason(piece) or finish
+        finish = _finish_reason(piece) or _block_reason(piece) or finish
     return text, finish
 
 
@@ -257,8 +298,8 @@ def _call_one_model(client, model, contents, schema, temperature, on_text=None):
             text, finish = _request(client, model, contents, config, on_text)
             if "MAX_TOKENS" in finish:
                 raise TruncatedOutput("Model output was cut off (MAX_TOKENS).")
-            if "SAFETY" in finish or "PROHIBITED" in finish:
-                raise GeminiError(f"Gemini refused this content ({finish}).")
+            if _is_refusal(finish):
+                raise ContentRefused(f"Gemini held back this part ({finish}).")
             return json.loads(text)
         except (TruncatedOutput, GeminiError):
             raise
@@ -267,8 +308,13 @@ def _call_one_model(client, model, contents, schema, temperature, on_text=None):
         except errors.APIError as exc:
             code = getattr(exc, "code", 0) or 0
             if code == 400 and "thinking" in str(exc).lower() and config.thinking_config is not None:
-                config = _config(schema, temperature, thinking=False)  # this model has no thinking control
+                config = _config(schema, temperature, thinking=False,
+                                 safety=config.safety_settings is not None)  # this model has no thinking control
                 attempt -= 1  # not a real failure; try again straight away
+                continue
+            if code == 400 and "safety" in str(exc).lower() and config.safety_settings is not None:
+                config = _config(schema, temperature, thinking=config.thinking_config is not None, safety=False)
+                attempt -= 1  # this model does not take these safety settings; use its defaults
                 continue
             if code == 404:
                 raise ModelUnavailable(f"Model '{model}' was not found or is not available to this key.") from exc
@@ -292,15 +338,25 @@ def _call_one_model(client, model, contents, schema, temperature, on_text=None):
 
 def _generate(model, contents, schema, temperature=0.2, on_text=None):
     """Call Gemini with JSON output. Busy/rate-limited models are retried with growing waits,
-    then the fallback model is tried. Bad key / bad request errors stop immediately."""
+    then the fallback model is tried. Bad key / bad request errors stop immediately.
+
+    If Google holds an answer back (ContentRefused), the same model is asked once more (these checks
+    are partly random), then the fallback model; only if all of them refuse is ContentRefused raised."""
     client = _client()
-    last_error = None
+    last_error, refused = None, None
     for name in _models(model):
-        try:
-            return _call_one_model(client, name, contents, schema, temperature, on_text)
-        except ModelUnavailable as exc:
-            last_error = exc
-            log.warning("Model %s unavailable, trying fallback if any: %s", name, exc)
+        for attempt in range(2):
+            try:
+                return _call_one_model(client, name, contents, schema, temperature + 0.15 * attempt, on_text)
+            except ContentRefused as exc:
+                refused = exc
+                log.warning("Model %s held back an answer (attempt %s): %s", name, attempt + 1, exc)
+            except ModelUnavailable as exc:
+                last_error = exc
+                log.warning("Model %s unavailable, trying fallback if any: %s", name, exc)
+                break
+    if refused is not None:
+        raise refused
     raise BusyError(
         f"Google's AI servers are busy right now ({last_error}). Finished parts are saved."
     )

@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% load bills static %}
+{% block title %}{{ invoice.number }} — {{ SITE_NAME }}{% endblock %}
+{% block content %}
+<div class="wrap bills">
+  <div class="page-head">
+    <div>
+      <div class="eyebrow"><a href="{% url 'bills' %}">← Billing</a></div>
+      <h1>{{ invoice.number }}</h1>
+      <div class="muted small">{{ invoice.client_name }} · {{ invoice.issue_date|date:"d M Y" }} · BDT {{ invoice.total|bdt }}
+        · {% if invoice.paid %}<span class="pill done">Paid</span>{% else %}<span class="pill queued">Not paid</span>{% endif %}</div>
+    </div>
+    <div class="downloads">
+      {% if DESKTOP %}
+      <form method="post" action="{% url 'bill_pdf' invoice.pk %}" class="inline-form" data-save-name="{{ pdf_name }}" data-save-kind="pdf" data-folder="{{ EXPORT_DIR }}">{% csrf_token %}
+        <input type="hidden" name="target_path" value=""><button class="btn" type="submit">Save as PDF…</button></form>
+      {% else %}<a class="btn" href="{% url 'bill_pdf' invoice.pk %}">Download PDF</a>{% endif %}
+      <form method="post" action="{% url 'bill_paid' invoice.pk %}" class="inline-form">{% csrf_token %}
+        <input type="hidden" name="paid" value="{% if invoice.paid %}0{% else %}1{% endif %}">
+        <button class="btn secondary" type="submit">{% if invoice.paid %}Mark as not paid{% else %}Mark as paid{% endif %}</button></form>
+    </div>
+  </div>
+
+  {% with le=request.session.last_bill_pdf %}{% if le and le.pk == invoice.pk %}
+  <div class="notice success saved-bar"><span>Saved <strong>{{ le.name }}</strong> in <span class="path">{{ le.folder }}</span></span>
+    <form method="post" action="{% url 'desktop_reveal' %}" class="inline-form">{% csrf_token %}<input type="hidden" name="what" value="exports"><input type="hidden" name="next" value="{{ request.get_full_path }}"><button class="btn secondary sm" type="submit">Open folder</button></form></div>
+  {% endif %}{% endwith %}
+
+  <div class="paper">
+    <div class="pp-head">
+      <div class="pp-brand"><img src="{% static 'img/logo.png' %}" alt="" width="26" height="26"><span>QualResearcher</span></div>
+      <div class="pp-title"><div>Transcription Bill</div><span>Voucher no. {{ invoice.number }}</span></div>
+    </div>
+    <div class="pp-parties">
+      <div><div class="pp-label">From</div><strong>{{ invoice.provider_name|default:"—" }}</strong>
+        {% if invoice.provider_tagline %}<div>{{ invoice.provider_tagline }}</div>{% endif %}{% if invoice.provider_email %}<div>{{ invoice.provider_email }}</div>{% endif %}{% if invoice.provider_phone %}<div>{{ invoice.provider_phone }}</div>{% endif %}</div>
+      <div><div class="pp-label">Bill to</div><strong>{{ invoice.client_name }}</strong>
+        {% if invoice.client_organisation %}<div>{{ invoice.client_organisation }}</div>{% endif %}{% if invoice.client_address %}<div>{{ invoice.client_address|linebreaksbr }}</div>{% endif %}{% if invoice.client_email %}<div>{{ invoice.client_email }}</div>{% endif %}</div>
+    </div>
+    <div class="pp-strip">
+      <div><span>Issue date</span><b>{{ invoice.issue_date|date:"d M Y" }}</b></div>
+      <div><span>Due date</span><b>{% if invoice.due_date %}{{ invoice.due_date|date:"d M Y" }}{% else %}On receipt{% endif %}</b></div>
+      <div><span>Recordings</span><b>{{ invoice.items.all|length }} · {{ invoice.total_minutes }} min</b></div>
+      <div><span>Amount due</span><b class="g">BDT {{ invoice.total|bdt }}</b></div>
+    </div>
+    <table class="pp-table">
+      <thead><tr><th>#</th><th>Transcript</th><th>Service</th><th class="num">Duration</th><th class="num">Minutes</th><th class="num">Rate</th><th class="num">Amount (BDT)</th></tr></thead>
+      <tbody>{% for it in invoice.items.all %}
+        <tr><td class="faint">{{ forloop.counter }}</td><td><strong>{{ it.title }}</strong><div class="faint small">{{ it.filename }}</div></td><td>{{ it.get_service_display }}</td>
+          <td class="num">{{ it.duration_display }}</td><td class="num">{{ it.minutes }}</td><td class="num">{{ it.rate|bdt }}</td><td class="num"><strong>{{ it.amount|bdt }}</strong></td></tr>
+      {% endfor %}</tbody>
+    </table>
+    <div class="pp-totals">
+      <div class="pp-words"><div class="pp-label">Amount in words</div><strong>{{ in_words }}</strong></div>
+      <div class="pp-sums">
+        <div><span>Subtotal</span><b>BDT {{ invoice.subtotal|bdt }}</b></div>
+        {% if invoice.discount %}<div><span>Discount</span><b>− BDT {{ invoice.discount|bdt }}</b></div>{% endif %}
+        <div class="grand"><span>Total payable</span><b>BDT {{ invoice.total|bdt }}</b></div>
+      </div>
+    </div>
+    {% if invoice.payment_details %}<div class="pp-pay"><div class="pp-label">Payment details</div>{{ invoice.payment_details|linebreaksbr }}</div>{% endif %}
+  </div>
+
+  <form method="post" action="{% url 'bill_delete' invoice.pk %}" onsubmit="return confirm('Delete bill {{ invoice.number }}? Its transcripts can then be billed again.');" style="margin-top:1rem">{% csrf_token %}
+    <button class="btn danger sm" type="submit">Delete this bill</button></form>
+</div>
+{% endblock %}

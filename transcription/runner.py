@@ -21,16 +21,26 @@ QUEUED: set[int] = set()
 DELAYED: set[int] = set()  # waiting for an automatic retry
 
 
-def _worker():
-    from .tasks import process_job, translate_job
+def _task_for(kind):
+    """kind: "transcribe", "translate" or "gap:<start seconds>" (try one held-back stretch again)."""
+    from .tasks import process_job, retry_gap, translate_job
 
+    if kind == "translate":
+        return translate_job
+    if kind.startswith("gap:"):
+        start = float(kind.split(":", 1)[1])
+        return lambda job_id: retry_gap(job_id, start)
+    return process_job
+
+
+def _worker():
     while True:
         job_id, kind = _queue.get()
         QUEUED.discard(job_id)
         RUNNING.add(job_id)
         try:
             close_old_connections()
-            (translate_job if kind == "translate" else process_job)(job_id)
+            _task_for(kind)(job_id)
         except Exception:
             log.exception("Background job %s crashed", job_id)
         finally:
@@ -50,12 +60,15 @@ def _ensure_workers():
 
 
 def enqueue(job_id: int, kind: str = "transcribe", delay: float = 0):
-    """kind: "transcribe" (full job) or "translate" (add English to a finished job)."""
+    """kind: "transcribe" (full job), "translate" (add English to a finished job) or
+    "gap:<start>" (try one held-back stretch of a finished job again)."""
     if settings.TASK_RUNNER == "celery":
-        from .tasks import process_job, translate_job
+        from .tasks import process_job, retry_gap, translate_job
 
-        task = translate_job if kind == "translate" else process_job
-        task.apply_async(args=[job_id], countdown=delay or None)
+        if kind.startswith("gap:"):
+            retry_gap.apply_async(args=[job_id, float(kind.split(":", 1)[1])])
+        else:
+            (translate_job if kind == "translate" else process_job).apply_async(args=[job_id], countdown=delay or None)
         return
     if delay:
         DELAYED.add(job_id)

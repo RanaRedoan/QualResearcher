@@ -60,7 +60,52 @@ def normalise_segments(raw: list[dict], offset: float, clip_duration: float) -> 
 
 
 def _tail_text(segments, n=4):
-    return "\n".join(f'{s["speaker"]}: {s["bn"]}' for s in segments[-n:])
+    return "\n".join(f'{s["speaker"]}: {s["bn"]}' for s in segments[-n:] if not s.get("gap"))
+
+
+# When Google holds a part back, try again in pieces of these lengths (seconds), largest first.
+# Whatever is still held back at the smallest size becomes a "gap": a marked stretch to type by hand.
+REFUSAL_PIECE_SECONDS = (120, 30)
+GAP_SPEAKER = "Gap"
+
+
+def gap_segment(start, end, reason=""):
+    return {"start": round(float(start), 2), "end": round(float(end), 2), "speaker": GAP_SPEAKER, "bn": "", "en": "",
+            "uncertain": False, "gap": True, "reason": reason[:200]}
+
+
+def merge_gaps(segments):
+    """Join gaps that touch, so 10:00–10:30 + 10:30–11:00 shows as one 10:00–11:00."""
+    out = []
+    for seg in segments:
+        if seg.get("gap") and out and out[-1].get("gap") and seg["start"] - out[-1]["end"] < 1.5:
+            out[-1] = dict(out[-1], end=seg["end"])
+        else:
+            out.append(seg)
+    return out
+
+
+def _split_after_refusal(job, chunk, chunk_no, chunk_total, previous, on_live, reason):
+    """Try a held-back part again in smaller pieces; return segments (with gaps where it still fails)."""
+    for size in REFUSAL_PIECE_SECONDS:
+        if chunk.duration <= size * 1.1:
+            continue
+        workdir = chunk.path.parent / f"refused_{chunk_no}_{int(chunk.offset)}_{size}"
+        pieces = audio.make_chunks(chunk.path, workdir, chunk_seconds=size, duration=chunk.duration)
+        if len(pieces) < 2:
+            continue
+        log.info("Part %s (%.0fs at %.0fs) was held back; trying %s pieces of ~%ss",
+                 chunk_no, chunk.duration, chunk.offset, len(pieces), size)
+        result = []
+        for piece in pieces:
+            piece.offset += chunk.offset
+            done_before = list(result)
+            live = (lambda segs, before=done_before: on_live(before + segs)) if on_live else None
+            result += transcribe_chunk(job, piece, chunk_no, chunk_total, previous + result, on_live=live)
+        return merge_gaps(result)
+    log.warning("Part %s: %.0fs at %.0fs still held back; marking it to be typed by hand",
+                chunk_no, chunk.duration, chunk.offset)
+    return [gap_segment(chunk.offset, chunk.offset + chunk.duration, reason)]
 
 
 def transcribe_chunk(job, chunk, chunk_no, chunk_total, previous, depth=0, on_live=None):
@@ -84,6 +129,8 @@ def transcribe_chunk(job, chunk, chunk_no, chunk_total, previous, depth=0, on_li
     try:
         raw = gemini.transcribe_audio_clip(chunk.path.read_bytes(), prompt,
                                            on_segments=streamed if on_live else None)
+    except gemini.ContentRefused as exc:
+        return _split_after_refusal(job, chunk, chunk_no, chunk_total, previous, on_live, str(exc))
     except gemini.TruncatedOutput:
         if depth >= 2 or chunk.duration < 90:
             raise
@@ -100,19 +147,36 @@ def transcribe_chunk(job, chunk, chunk_no, chunk_total, previous, depth=0, on_li
     return normalise_segments(raw, chunk.offset, chunk.duration)
 
 
+HELD_BACK_EN = "[translation held back by the AI — please translate by hand]"
+
+
+def _translate_batch_safely(batch):
+    """translate_batch, but a held-back batch is retried one segment at a time so only the
+    segments Google will not translate are left for the user."""
+    try:
+        return gemini.translate_batch(batch)
+    except gemini.ContentRefused:
+        if len(batch) == 1:
+            return {batch[0]["i"]: HELD_BACK_EN}
+        english = {}
+        for item in batch:
+            english.update(_translate_batch_safely([item]))
+        return english
+
+
 def translate_segments(segments, on_progress=None):
     size = max(1, settings.TRANSLATE_BATCH_SIZE)
-    for start in range(0, len(segments), size):
-        batch = [{"i": i, "speaker": segments[i]["speaker"], "bn": segments[i]["bn"]}
-                 for i in range(start, min(start + size, len(segments)))]
-        english = gemini.translate_batch(batch)
+    todo = [i for i, s in enumerate(segments) if not s.get("gap") and s.get("bn")]
+    for n in range(0, len(todo), size):
+        batch = [{"i": i, "speaker": segments[i]["speaker"], "bn": segments[i]["bn"]} for i in todo[n:n + size]]
+        english = _translate_batch_safely(batch)
         missing = [b["i"] for b in batch if not english.get(b["i"])]
         if missing:  # retry the missing ones once, one small batch
-            english.update(gemini.translate_batch([b for b in batch if b["i"] in missing]))
+            english.update(_translate_batch_safely([b for b in batch if b["i"] in missing]))
         for b in batch:
             segments[b["i"]]["en"] = english.get(b["i"], "") or "[translation missing — please check]"
         if on_progress:
-            on_progress(min(start + size, len(segments)), len(segments))
+            on_progress(min(n + size, len(todo)), len(todo))
     return segments
 
 
@@ -170,13 +234,16 @@ def run(job, on_progress=lambda pct, note: None):
                     report(segs[-1]["start"], n, len(chunks))
 
             part = transcribe_chunk(job, chunk, n, len(chunks), segments, on_live=on_live)
-            segments += part
+            segments = merge_gaps(segments + part)
             done[key] = part
             ends[key] = round(chunk.offset + chunk.duration, 2)
             job.live_segments = []
             save_partial()
         if not segments:
             raise gemini.GeminiError("No speech was found in this recording.")
+        if all(s.get("gap") for s in segments):
+            raise gemini.GeminiError("Gemini would not transcribe any part of this recording. "
+                                     "It needs to be transcribed by hand.")
         if job.translate:
             on_progress(78, "Translating to English")
             translate_segments(

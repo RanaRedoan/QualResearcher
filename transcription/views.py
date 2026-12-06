@@ -1,3 +1,4 @@
+import subprocess
 import uuid
 from functools import wraps
 from pathlib import Path
@@ -6,7 +7,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
-from django.http import FileResponse, JsonResponse
+from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -49,7 +50,13 @@ def dashboard(request):
     jobs = list(request.user.jobs.all()[:200])
     for job in jobs:
         job.stalled = _is_stalled(job)
+    extra = {}
+    if settings.DESKTOP:
+        from desktop import overview
+
+        extra["ov"] = overview.build(request.user)
     return render(request, "transcription/dashboard.html", {
+        **extra,
         "jobs": jobs,
         "balance": balance_minutes(request.user) if settings.BILLING_ENABLED else None,
         "active_count": sum(1 for j in jobs if not j.is_finished),
@@ -131,7 +138,8 @@ def _get_job(request, public_id):
 def job_detail(request, public_id):
     job = _get_job(request, public_id)
     job.stalled = _is_stalled(job)
-    ctx = {"job": job}
+    spoken = list(dict.fromkeys(s["speaker"] for s in (job.segments or []) if not s.get("gap")))
+    ctx = {"job": job, "speaker_choices": spoken + [x for x in ("Respondent", "Interviewer") if x not in spoken]}
     if settings.DESKTOP:
         from desktop import store
 
@@ -154,7 +162,8 @@ def job_status(request, public_id):
         "covered": job.covered_display, "total": job.duration_display,
         "count": len(segs), "chars": sum(len(s["bn"]) for s in segs),
         "turns": [{"who": bangla_label(s["speaker"]), "t": format_timestamp(s["start"]), "text": s["bn"],
-                   "q": s["speaker"] in ("Interviewer", "Moderator"), "u": bool(s.get("uncertain"))}
+                   "q": s["speaker"] in ("Interviewer", "Moderator"), "u": bool(s.get("uncertain")),
+                   "gap": bool(s.get("gap")), "t2": format_timestamp(s.get("end", s["start"]))}
                   for s in segs],
     })
 
@@ -240,7 +249,13 @@ def download(request, public_id, kind):
         if kind != "partial" and job.status != Job.Status.DONE:
             messages.error(request, "This transcript is not ready yet.")
         return redirect(job)
+    mark_exported(job)
     return _docx_response(*result)
+
+
+def mark_exported(job):
+    if job.status == Job.Status.DONE and not job.exported_at:
+        Job.objects.filter(pk=job.pk).update(exported_at=timezone.now())
 
 
 @login_required
@@ -254,6 +269,66 @@ def translate_job(request, public_id):
     job.save(update_fields=["status", "progress", "progress_note", "error"])
     runner.enqueue(job.pk, kind="translate")
     messages.success(request, "Translating to English — this page will update by itself.")
+    return redirect(job)
+
+
+def _gap(job, start):
+    for i, seg in enumerate(job.segments or []):
+        if seg.get("gap") and abs(seg["start"] - start) < 0.05:
+            return i, seg
+    raise Http404("No such missing part")
+
+
+@login_required
+def gap_audio(request, public_id, start):
+    """The held-back stretch (2 s either side) as a small MP3, to listen to while typing it."""
+    job = _get_job(request, public_id)
+    _, gap = _gap(job, float(start))
+    if not job.has_audio:
+        raise Http404("The audio has been deleted")
+    begin = max(0.0, gap["start"] - 2)
+    length = min(job.duration_seconds, gap["end"] + 2) - begin
+    # made in memory, never written to disk: participant audio must not pile up in temp files
+    result = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", f"{begin:.2f}",
+                             "-i", str(job.audio_path), "-t", f"{length:.2f}", "-vn", "-ac", "1",
+                             "-c:a", "libmp3lame", "-b:a", "64k", "-f", "mp3", "pipe:1"],
+                            capture_output=True, timeout=300, **audio._NO_WINDOW)
+    if result.returncode != 0 or not result.stdout:
+        raise Http404("Could not cut this part of the audio")
+    return HttpResponse(result.stdout, content_type="audio/mpeg")
+
+
+@login_required
+@require_POST
+def gap_retry(request, public_id, start):
+    job = _get_job(request, public_id)
+    idx, gap = _gap(job, float(start))
+    if not job.has_audio:
+        messages.error(request, "The audio has already been deleted, so this part can only be typed by hand.")
+        return redirect(job)
+    gap["retrying"] = True
+    job.save(update_fields=["segments"])
+    runner.enqueue(job.pk, kind=f"gap:{gap['start']}")
+    messages.success(request, "Trying this part again. The page updates when it is done.")
+    return redirect(f"{job.get_absolute_url()}#gap-{int(gap['start'])}")
+
+
+@login_required
+@require_POST
+def gap_fill(request, public_id, start):
+    """The user typed the held-back stretch themselves."""
+    job = _get_job(request, public_id)
+    idx, gap = _gap(job, float(start))
+    text = request.POST.get("text", "").strip()
+    if not text:
+        messages.error(request, "Type what is said in this part first.")
+        return redirect(f"{job.get_absolute_url()}#gap-{int(gap['start'])}")
+    speaker = (request.POST.get("speaker") or "Respondent").strip()[:60]
+    en = "[typed by hand — add the English translation]" if job.has_english else ""
+    job.segments[idx] = {"start": gap["start"], "speaker": speaker, "bn": text[:20000], "en": en,
+                         "uncertain": False, "manual": True}
+    job.save(update_fields=["segments"])
+    messages.success(request, "Saved. It is now part of the transcript and the Word file.")
     return redirect(job)
 
 

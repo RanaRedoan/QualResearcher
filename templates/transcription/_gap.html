@@ -1,0 +1,28 @@
+{% load kothon %}{# One stretch Gemini would not transcribe. `actions` = show listen / try again / type it. #}
+{% with sid=seg.start|floatformat:"0" %}
+<div class="turn gap{% if seg.retrying %} retrying{% endif %}" id="gap-{{ sid }}">
+  <div class="who"><span class="role">Missing</span><span class="t">{{ seg.start|hms }} – {{ seg.end|hms }}</span></div>
+  <div class="text">
+    <div class="gap-msg">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01"/></svg>
+      {% if seg.retrying %}Trying this part again…{% elif job.has_audio %}Gemini would not write this part. Listen to it and type it, or try again.{% else %}Gemini would not write this part. The audio file was deleted, so play this part ({{ seg.start|hms }}–{{ seg.end|hms }}) from your own copy and type it here.{% endif %}
+    </div>
+    {% if actions and not seg.retrying %}
+    <div class="gap-actions">
+      {% if job.has_audio %}<audio controls preload="none" src="{% url 'job_gap_audio' job.public_id seg.start %}"></audio>{% endif %}
+      {% if job.has_audio %}<form method="post" action="{% url 'job_gap_retry' job.public_id seg.start %}" class="inline-form">{% csrf_token %}<button class="btn secondary sm" type="submit">Try again</button></form>{% endif %}
+    </div>
+    <details class="gap-type">
+      <summary>Type it yourself</summary>
+      <form method="post" action="{% url 'job_gap_fill' job.public_id seg.start %}">{% csrf_token %}
+        <label class="gap-speaker">Speaker
+          <select name="speaker">{% for sp in speaker_choices %}<option value="{{ sp }}"{% if sp == "Respondent" %} selected{% endif %}>{{ sp|bn_label }}</option>{% endfor %}</select>
+        </label>
+        <textarea name="text" rows="3" placeholder="Type exactly what is said in this part (in Bangla)"></textarea>
+        <button class="btn sm" type="submit">Save into the transcript</button>
+      </form>
+    </details>
+    {% endif %}
+  </div>
+</div>
+{% endwith %}

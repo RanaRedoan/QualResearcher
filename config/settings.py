@@ -73,6 +73,7 @@ INSTALLED_APPS = [
     "transcription",
     "pages",
     "desktop",
+    "invoices",
 ]
 
 MIDDLEWARE = [

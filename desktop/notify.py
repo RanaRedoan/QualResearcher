@@ -31,7 +31,16 @@ def job_event(job, event):
         return
     stamp = (job.finished_at or job.created_at).isoformat(timespec="seconds")
     if event == "done":
-        notify("done", f"“{job.title}” is ready", CHECK_REMINDER, job.get_absolute_url(), f"done:{job.pk}:{stamp}")
+        gaps = job.gaps
+        if gaps:
+            from transcription.pipeline import format_timestamp as ts
+
+            where = ", ".join(f"{ts(g['start'])[3:]}–{ts(g['end'])[3:]}" for g in gaps[:4]) + (" …" if len(gaps) > 4 else "")
+            notify("failed", f"“{job.title}” is ready, {len(gaps)} part{'s' if len(gaps) > 1 else ''} to type by hand",
+                   f"Gemini would not write {where}. Open it to listen to {'those parts' if len(gaps) > 1 else 'that part'} "
+                   "and type them, or try again. " + CHECK_REMINDER, job.get_absolute_url(), f"done:{job.pk}:{stamp}")
+        else:
+            notify("done", f"“{job.title}” is ready", CHECK_REMINDER, job.get_absolute_url(), f"done:{job.pk}:{stamp}")
     elif event == "translated":
         notify("done", f"English translation of “{job.title}” is ready",
                "Check the translation too, especially local terms and names.",

@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from django.urls import reverse
 
-from desktop import store, views as dviews
+from desktop import store, updater, views as dviews
 from transcription.models import Job
 
 pytestmark = pytest.mark.django_db
@@ -195,7 +195,7 @@ def test_jobs_json_and_update_check(client, with_key, settings, monkeypatch):
 
     settings.GITHUB_REPO = "someone/QualResearcher"
     settings.APP_VERSION = "1.0.0"
-    dviews._update_cache.clear()
+    updater._latest.clear()
 
     class Resp(io.BytesIO):
         def __enter__(self):
@@ -204,12 +204,12 @@ def test_jobs_json_and_update_check(client, with_key, settings, monkeypatch):
         def __exit__(self, *a):
             return False
 
-    monkeypatch.setattr(dviews.urllib.request, "urlopen", lambda req, timeout: Resp(
+    monkeypatch.setattr(updater.urllib.request, "urlopen", lambda req, timeout: Resp(
         b'{"tag_name": "v1.2.0", "html_url": "https://github.com/someone/QualResearcher/releases/tag/v1.2.0"}'))
     d = client.get(reverse("desktop_update")).json()
-    assert d == {"update": True, "version": "1.2.0",
-                 "url": "https://github.com/someone/QualResearcher/releases/tag/v1.2.0"}
-    dviews._update_cache.clear()
+    assert d["update"] and d["version"] == "1.2.0" and d["url"].endswith("v1.2.0")
+    assert d["can_install"] is False  # no installer attached → only the download page
+    updater._latest.clear()
 
 
 def test_website_mode_is_unchanged(client, settings):
@@ -291,7 +291,7 @@ def test_update_found_becomes_a_notification(client, with_key, settings, monkeyp
     from desktop.models import Notification
 
     settings.GITHUB_REPO, settings.APP_VERSION = "someone/QualResearcher", "1.0.1"
-    dviews._update_cache.clear()
+    updater._latest.clear()
 
     class Resp(io.BytesIO):
         def __enter__(self):
@@ -300,10 +300,10 @@ def test_update_found_becomes_a_notification(client, with_key, settings, monkeyp
         def __exit__(self, *a):
             return False
 
-    monkeypatch.setattr(dviews.urllib.request, "urlopen", lambda req, timeout: Resp(
+    monkeypatch.setattr(updater.urllib.request, "urlopen", lambda req, timeout: Resp(
         b'{"tag_name": "v1.0.2", "html_url": "https://github.com/someone/QualResearcher/releases/tag/v1.0.2"}'))
     client.get(reverse("desktop_update"))
-    dviews._update_cache.clear()
+    updater._latest.clear()
     n = Notification.objects.get(kind="update")
     assert n.title == "Version 1.0.2 is available" and n.url.endswith("v1.0.2")
 
@@ -315,3 +315,41 @@ def test_no_notifications_outside_the_desktop_app(settings):
     settings.DESKTOP = False
     notify("info", "x")
     assert not Notification.objects.exists()
+
+
+# ---------------------------------------------------------------- 1.0.3: Overview home page
+def test_overview_tiles_chart_and_key_minutes(client, with_key):
+    import datetime as dt
+    from django.utils import timezone
+    from desktop import overview
+    from desktop.middleware import local_user
+
+    client.get(reverse("dashboard"))
+    u = local_user()
+    now = timezone.now()
+    a = Job.objects.create(user=u, title="A", status="done", duration_seconds=600, billed_minutes=10, consent_confirmed=True)
+    b = Job.objects.create(user=u, title="B", status="done", duration_seconds=1200, billed_minutes=20, consent_confirmed=True,
+                           exported_at=now)
+    old = Job.objects.create(user=u, title="Old", status="done", duration_seconds=300, billed_minutes=5, consent_confirmed=True,
+                             exported_at=now)
+    Job.objects.filter(pk=old.pk).update(created_at=now - dt.timedelta(weeks=3))
+    Job.objects.create(user=u, title="Broken", status="failed", duration_seconds=60, consent_confirmed=True)
+    ov = overview.build(u)
+    assert ov["total_minutes"] == 35 and ov["ready"] == 3 and ov["unsaved"] == 1 and ov["first_unsaved"].title == "A"
+    assert ov["stopped"] == 1 and ov["active"] == 0
+    assert len(ov["weeks"]) == 12 and ov["weeks"][-1]["m"] == 30 and ov["weeks"][-1]["n"] == 2
+    assert ov["weeks"][-4]["m"] == 5
+    assert ov["keys"] == [{"name": "redoan630", "minutes": 35, "default": True, "pct": 100}]
+    page = client.get(reverse("dashboard")).content.decode()
+    assert "Overview" in page and "Minutes transcribed per week" in page and 'id="weeks-data"' in page
+    assert "1 not saved as Word yet" in page and "Minutes by Gemini key" in page
+
+
+def test_saving_word_marks_the_job_saved(client, with_key):
+    client.get(reverse("dashboard"))
+    from desktop.middleware import local_user
+    job = _done_job(local_user())
+    assert job.exported_at is None
+    client.post(reverse("desktop_save", args=[job.public_id, "docx"]), {"open": "0"})
+    job.refresh_from_db()
+    assert job.exported_at is not None

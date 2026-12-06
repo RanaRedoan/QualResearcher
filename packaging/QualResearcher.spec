@@ -12,7 +12,7 @@ from pathlib import Path
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy_metadata
 
 ROOT = Path(SPECPATH).parent
-APP_PACKAGES = ["accounts", "billing", "config", "desktop", "pages", "transcription"]
+APP_PACKAGES = ["accounts", "billing", "config", "desktop", "invoices", "pages", "transcription"]
 ASSET_DIRS = ["templates", "static", "fonts"]
 SKIP = {"__pycache__", "tests"}
 
@@ -43,6 +43,7 @@ datas = [(str(p), str(p.parent.relative_to(ROOT))) for d in APP_PACKAGES + ASSET
 datas += collect_data_files("django")
 datas += collect_data_files("docx")
 datas += collect_data_files("certifi")
+datas += collect_data_files("fpdf")
 datas += copy_metadata("google-genai")
 binaries = []
 ffmpeg_dir = ROOT / "build" / "ffmpeg"
@@ -51,7 +52,8 @@ for exe in ("ffmpeg.exe", "ffprobe.exe", "ffmpeg", "ffprobe"):
         binaries.append((str(ffmpeg_dir / exe), "bin"))
 
 hiddenimports = []
-for package in ("django", "whitenoise", "google.genai", "docx", "waitress", "dj_database_url", "dotenv"):
+for package in ("django", "whitenoise", "google.genai", "docx", "waitress", "dj_database_url", "dotenv",
+                "fpdf", "uharfbuzz"):
     hiddenimports += collect_submodules(package)
 for name in imported_modules():
     try:
@@ -68,9 +70,10 @@ a = Analysis(
     binaries=binaries,
     datas=datas,
     hiddenimports=sorted(set(hiddenimports)),
-    excludes=["tkinter", "matplotlib", "numpy", "pandas", "PIL", "pytest", "celery", "kombu", "billiard",
+    excludes=["tkinter", "matplotlib", "numpy", "pandas", "pytest", "celery", "kombu", "billiard",
               "IPython", "jupyter", "django.contrib.gis.tests"] + [p for p in APP_PACKAGES],
     noarchive=False,
+    # Pillow stays in: fpdf2 (bills) uses it to place the logo.
     # python-docx reads its XML templates via paths like docx/parts/../templates, so it must be on disk
     module_collection_mode={"docx": "py"},
 )

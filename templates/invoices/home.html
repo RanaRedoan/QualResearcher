@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% load bills %}
+{% block title %}Billing — {{ SITE_NAME }}{% endblock %}
+{% block content %}
+<div class="wrap bills">
+  <div class="page-head">
+    <div><h1>Billing</h1><div class="muted small">Make a bill for a client from finished transcripts, then save it as a PDF voucher.</div></div>
+    <div class="downloads">
+      <a class="btn secondary" href="{% url 'client_new' %}">Add client</a>
+      <a class="btn" href="{% url 'bill_new' %}">New bill</a>
+    </div>
+  </div>
+
+  <div class="bill-summary">
+    <div><span class="k">Bills</span><span class="v">{{ invoices|length }}</span></div>
+    <div><span class="k">Clients</span><span class="v">{{ clients|length }}</span></div>
+    <div><span class="k">Not paid yet</span><span class="v{% if unpaid_total %} due{% endif %}">BDT {{ unpaid_total|bdt }}</span></div>
+  </div>
+
+  <div class="ov-title">Bills</div>
+  {% if invoices %}
+  <div class="table-scroll"><table class="data bills-table">
+    <thead><tr><th>Voucher</th><th>Client</th><th>Date</th><th class="num">Recordings</th><th class="num">Total (BDT)</th><th>Status</th></tr></thead>
+    <tbody>
+    {% for inv in invoices %}
+      <tr onclick="location.href='{% url 'bill_detail' inv.pk %}'">
+        <td><a href="{% url 'bill_detail' inv.pk %}">{{ inv.number }}</a></td>
+        <td>{{ inv.client_name }}</td>
+        <td>{{ inv.issue_date|date:"d M Y" }}</td>
+        <td class="num">{{ inv.items.all|length }}</td>
+        <td class="num"><strong>{{ inv.total|bdt }}</strong></td>
+        <td>{% if inv.paid %}<span class="pill done">Paid</span>{% else %}<span class="pill queued">Not paid</span>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
+  <div class="card empty"><h3>No bills yet</h3><p class="muted">Add a client with their rate, then make a bill from finished transcripts.</p>
+    <a class="btn" href="{% if clients %}{% url 'bill_new' %}{% else %}{% url 'client_new' %}?next=/bills/new/{% endif %}">{% if clients %}New bill{% else %}Add your first client{% endif %}</a></div>
+  {% endif %}
+
+  <div class="ov-title" style="margin-top:1.4rem">Clients and their rates</div>
+  {% if clients %}
+  <div class="table-scroll"><table class="data">
+    <thead><tr><th>Client</th><th>Organisation</th><th class="num">Bangla (BDT/min)</th><th class="num">Bangla + English (BDT/min)</th><th></th></tr></thead>
+    <tbody>
+    {% for c in clients %}
+      <tr><td><strong>{{ c.name }}</strong>{% if c.email %}<div class="faint small">{{ c.email }}</div>{% endif %}</td><td>{{ c.organisation }}</td>
+        <td class="num">{{ c.rate_bn|bdt }}</td><td class="num">{{ c.rate_bn_en|bdt }}</td>
+        <td class="num"><a href="{% url 'client_edit' c.pk %}">Edit</a></td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}<p class="muted small">No clients yet. <a href="{% url 'client_new' %}">Add a client</a> with the rate you agreed with them.</p>{% endif %}
+  <p class="faint small" style="margin-top:1rem">Your own name, email, phone and payment details on bills: <a href="{% url 'desktop_settings' %}#bills">Settings → Your details for bills</a>.</p>
+</div>
+{% endblock %}

@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% load bills %}
+{% block title %}New bill — {{ SITE_NAME }}{% endblock %}
+{% block content %}
+<div class="wrap bills">
+  <div class="page-head"><div><div class="eyebrow"><a href="{% url 'bills' %}">← Billing</a></div><h1>New bill</h1></div></div>
+  {% if error %}<div class="notice error">{{ error }}</div>{% endif %}
+  {% if not clients %}
+    <div class="card empty"><h3>Add a client first</h3><p class="muted">A bill needs a client and the rate you agreed with them.</p>
+      <a class="btn" href="{% url 'client_new' %}?next=/bills/new/">Add a client</a></div>
+  {% else %}
+  <form method="post" id="bill-form">{% csrf_token %}
+    <div class="bill-grid">
+      <section class="form-card">
+        <div class="ov-title">Client and dates</div>
+        <div class="field">
+          <label for="client">Client</label>
+          <select name="client" id="client" required>
+            <option value="">Choose a client…</option>
+            {% for c in clients %}<option value="{{ c.pk }}" data-bn="{{ c.rate_bn }}" data-bnen="{{ c.rate_bn_en }}"{% if selected_client == c.pk|stringformat:"s" %} selected{% endif %}>{{ c.name }}{% if c.organisation %} — {{ c.organisation }}{% endif %}</option>{% endfor %}
+          </select>
+          <div class="help"><a href="{% url 'client_new' %}?next=/bills/new/">Add a new client</a></div>
+        </div>
+        <div class="form-grid">
+          <div class="field"><label for="issue_date">Issue date</label><input type="date" name="issue_date" id="issue_date" value="{{ today|date:'Y-m-d' }}"></div>
+          <div class="field"><label for="due_date">Payment due <span class="optional">· optional</span></label><input type="date" name="due_date" id="due_date" value="{{ due_default|date:'Y-m-d' }}"></div>
+        </div>
+        <div class="ov-title" style="margin-top:.6rem">Rates for this bill (BDT per minute)</div>
+        <div class="form-grid">
+          <div class="field"><label for="rate_bn">Bangla transcript</label><input type="number" step="0.01" min="0" name="rate_bn" id="rate_bn" value="0"></div>
+          <div class="field"><label for="rate_bn_en">Bangla + English</label><input type="number" step="0.01" min="0" name="rate_bn_en" id="rate_bn_en" value="0"></div>
+        </div>
+        <div class="field"><label for="discount">Discount (BDT) <span class="optional">· optional</span></label><input type="number" step="0.01" min="0" name="discount" id="discount" value="0"></div>
+        <p class="small faint">Each recording is rounded up to the next full minute. The service is set by whether the transcript has an English translation.</p>
+      </section>
+
+      <section class="bill-side">
+        <div class="ov-title">Total</div>
+        <div class="bill-total-box">
+          <div><span>Recordings</span><b id="t-count">0</b></div>
+          <div><span>Minutes</span><b id="t-min">0</b></div>
+          <div><span>Subtotal</span><b>BDT <span id="t-sub">0</span></b></div>
+          <div><span>Discount</span><b>− BDT <span id="t-disc">0</span></b></div>
+          <div class="grand"><span>Total payable</span><b>BDT <span id="t-total">0</span></b></div>
+          <button class="btn lg" type="submit" style="width:100%;margin-top:.8rem">Make the bill</button>
+          <p class="small faint" style="margin:.6rem 0 0">From: <strong>{{ provider.name|default:"(add your name in Settings)" }}</strong>{% if provider.email %} · {{ provider.email }}{% endif %}</p>
+        </div>
+      </section>
+    </div>
+
+    <div class="ov-title" style="margin-top:1.2rem">Transcripts to bill <span class="faint" style="font-weight:400">· tick the ones for this client</span></div>
+    {% if jobs %}
+    <div class="table-scroll"><table class="data pick-table">
+      <thead><tr><th style="width:2rem"><input type="checkbox" id="pick-all" aria-label="Tick all"></th><th>Transcript</th><th>Service</th><th class="num">Duration</th><th class="num">Minutes</th><th class="num">Amount (BDT)</th></tr></thead>
+      <tbody>
+      {% for j in jobs %}
+        <tr>
+          <td><input type="checkbox" name="jobs" value="{{ j.pk }}" data-min="{{ j.bill_minutes }}" data-service="{{ j.bill_service }}"{% if j.pk|stringformat:"s" in picked %} checked{% endif %} aria-label="Bill {{ j.title }}"></td>
+          <td><strong>{{ j.title }}</strong><div class="faint small">{% if j.original_filename %}{{ j.original_filename }} · {% endif %}{{ j.created_at|date:"d M Y" }}{% if j.billed_in %} · <span class="billed">Billed in {{ j.billed_in|join:", " }}</span>{% endif %}</div></td>
+          <td>{% if j.bill_service == "bn_en" %}Bangla + English{% else %}Bangla{% endif %}</td>
+          <td class="num">{{ j.duration_display }}</td>
+          <td class="num">{{ j.bill_minutes }}</td>
+          <td class="num amount">—</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    {% else %}<p class="muted">No finished transcripts yet.</p>{% endif %}
+  </form>
+  {% endif %}
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+  var form = document.getElementById("bill-form");
+  if (!form) return;
+  var client = document.getElementById("client"), rbn = document.getElementById("rate_bn"), rboth = document.getElementById("rate_bn_en"),
+      disc = document.getElementById("discount"), boxes = form.querySelectorAll('input[name="jobs"]');
+  function fmt(n) { return (Math.round(n * 100) / 100).toLocaleString("en-US", {minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2}); }
+  function fillRates() {
+    var o = client.options[client.selectedIndex];
+    if (o && o.dataset.bn !== undefined) { rbn.value = o.dataset.bn; rboth.value = o.dataset.bnen; }
+    calc();
+  }
+  function calc() {
+    var count = 0, mins = 0, sub = 0;
+    boxes.forEach(function (b) {
+      var rate = parseFloat(b.dataset.service === "bn_en" ? rboth.value : rbn.value) || 0, m = +b.dataset.min, amt = rate * m;
+      b.closest("tr").querySelector(".amount").textContent = fmt(amt);
+      b.closest("tr").classList.toggle("on", b.checked);
+      if (b.checked) { count++; mins += m; sub += amt; }
+    });
+    var d = Math.min(parseFloat(disc.value) || 0, sub);
+    document.getElementById("t-count").textContent = count;
+    document.getElementById("t-min").textContent = mins;
+    document.getElementById("t-sub").textContent = fmt(sub);
+    document.getElementById("t-disc").textContent = fmt(d);
+    document.getElementById("t-total").textContent = fmt(sub - d);
+  }
+  client.addEventListener("change", fillRates);
+  [rbn, rboth, disc].forEach(function (i) { i.addEventListener("input", calc); });
+  boxes.forEach(function (b) { b.addEventListener("change", calc); });
+  var all = document.getElementById("pick-all");
+  if (all) all.addEventListener("change", function () { boxes.forEach(function (b) { b.checked = all.checked; }); calc(); });
+  fillRates();
+})();
+</script>
+{% endblock %}

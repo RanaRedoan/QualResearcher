@@ -11,7 +11,7 @@ from django.conf import settings
 from docx import Document
 from docx.enum.section import WD_ORIENT
 from docx.enum.table import WD_TABLE_ALIGNMENT
-from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK
+from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK, WD_COLOR_INDEX
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
@@ -50,17 +50,55 @@ def bangla_label(label):
 
 
 def merged_turns(segments, key):
-    """Join back-to-back segments of the same speaker into one paragraph."""
+    """Join back-to-back segments of the same speaker into one paragraph.
+
+    Each turn keeps its pieces as (text, hard_to_hear) so unclear pieces can be highlighted;
+    a stretch Gemini would not transcribe ("gap") is always a turn of its own."""
     turns = []
     for s in segments:
+        if s.get("gap"):
+            turns.append({"gap": True, "start": s["start"], "end": s.get("end", s["start"]), "speaker": "", "parts": []})
+            continue
         text = (s.get(key) or "").strip()
         if not text:
             continue
-        if turns and turns[-1]["speaker"] == s["speaker"]:
+        piece = (text, bool(s.get("uncertain")))
+        if turns and not turns[-1].get("gap") and turns[-1]["speaker"] == s["speaker"]:
+            turns[-1]["parts"].append(piece)
             turns[-1]["text"] += " " + text
         else:
-            turns.append({"speaker": s["speaker"], "text": text, "start": s["start"]})
+            turns.append({"speaker": s["speaker"], "text": text, "start": s["start"], "parts": [piece]})
     return turns
+
+
+YELLOW = WD_COLOR_INDEX.YELLOW
+_UNCLEAR_RE = re.compile(r"(\[(?:অস্পষ্ট|inaudible)\])")
+
+
+def gap_text(start, end, bangla):
+    """The line written where Gemini would not transcribe a stretch."""
+    a, b = format_timestamp(start)[3:] if start < 3600 else format_timestamp(start), \
+        format_timestamp(end)[3:] if end < 3600 else format_timestamp(end)
+    if bangla:
+        return f"[{a.translate(BN_DIGITS)}–{b.translate(BN_DIGITS)} — এই অংশ AI লিখতে পারেনি, অডিও শুনে লিখুন]"
+    return f"[{a}–{b} — not transcribed by the AI; transcribe it from the audio]"
+
+
+def _add_text(p, text, size=11, unclear=False, bold=False):
+    """Add text to a paragraph; unclear text (and every [অস্পষ্ট] mark) gets a yellow highlight."""
+    for piece in _UNCLEAR_RE.split(text):
+        if not piece:
+            continue
+        run = _fonts(p.add_run(piece), size, bold)
+        if unclear or _UNCLEAR_RE.fullmatch(piece):
+            run.font.highlight_color = YELLOW
+
+
+def _add_parts(p, parts, size=11):
+    for n, (text, unclear) in enumerate(parts):
+        if n:
+            _fonts(p.add_run(" "), size)
+        _add_text(p, text, size, unclear)
 
 
 # ---------------------------------------------------------------- low-level helpers
@@ -225,7 +263,7 @@ def _front_matter(doc, job, width_cm, partial_note=None):
     if partial_note:
         _para(doc, partial_note, size=10, bold=True, align=WD_ALIGN_PARAGRAPH.CENTER, after=16)
 
-    speakers = list(dict.fromkeys(s["speaker"] for s in job.segments))
+    speakers = list(dict.fromkeys(s["speaker"] for s in job.segments if not s.get("gap")))
     rows = [("Interview type", job.get_interview_type_display()),
             ("Duration", job.duration_display),
             ("Speakers", "; ".join(speakers) or "-"),
@@ -241,25 +279,42 @@ def _front_matter(doc, job, width_cm, partial_note=None):
         _cell(cells[1], value)
     _table_borders(table)
     _widths(table, (Cm(4.2), Cm(width_cm - 4.2)))
-    if job.uncertain_count:
-        _para(doc, f"Note: {job.uncertain_count} passage(s) were hard to hear and are marked [অস্পষ্ট].",
-              size=9.5, color=GREY, after=0).paragraph_format.space_before = Pt(8)
+    unclear = sum(1 for s in job.segments if s.get("uncertain") and not s.get("gap"))
+    gaps = [s for s in job.segments if s.get("gap")]
+    if unclear or gaps:
+        p = _para(doc, after=0)
+        p.paragraph_format.space_before = Pt(8)
+        _fonts(p.add_run("Highlighted in yellow"), 9.5, bold=True).font.highlight_color = YELLOW
+        bits = []
+        if unclear:
+            bits.append(f"{unclear} passage{'s' if unclear != 1 else ''} hard to hear")
+        if gaps:
+            bits.append(f"{len(gaps)} part{'s' if len(gaps) != 1 else ''} the AI did not transcribe")
+        _fonts(p.add_run(f": {' and '.join(bits)}. Check these against the audio."), 9.5, color=GREY)
 
 
 def _turns(doc, job, key, timestamps):
     bn = key == "bn"
     if timestamps:
-        items = [{"speaker": s["speaker"], "text": s[key], "start": s["start"]} for s in job.segments if s.get(key)]
+        items = []
+        for s in job.segments:
+            if s.get("gap"):
+                items.append({"gap": True, "start": s["start"], "end": s.get("end", s["start"]), "speaker": "", "parts": []})
+            elif s.get(key):
+                items.append({"speaker": s["speaker"], "start": s["start"], "parts": [(s[key], bool(s.get("uncertain")))]})
     else:
         items = merged_turns(job.segments, key)
     for t in items:
         p = _para(doc, after=6, line=1.3 if bn else 1.15)
+        if t.get("gap"):
+            _add_text(p, gap_text(t["start"], t["end"], bn), 11, unclear=True, bold=True)
+            continue
         if timestamps:
             stamp = format_timestamp(t["start"])
             _fonts(p.add_run(f"[{stamp.translate(BN_DIGITS) if bn else stamp}]  "), 9.5, color=GREY)
         label = bangla_label(t["speaker"]) if bn else t["speaker"]
         _fonts(p.add_run(f"{label}: "), 11, bold=True)
-        _fonts(p.add_run(t["text"]), 11)
+        _add_parts(p, t["parts"], 11)
 
 
 def _page_break(doc):
@@ -285,9 +340,20 @@ def build_docx(job, layout="clean", partial_note=None) -> io.BytesIO:
         _repeat_header(table.rows[0])
         for s in job.segments:
             cells = table.add_row().cells
+            if s.get("gap"):
+                _cell(cells[0], f"—\n{format_timestamp(s['start'])}", size=9)
+                for c, bangla, size in ((cells[1], True, 10.5), (cells[2], False, 10)):
+                    c.text = ""
+                    para = c.paragraphs[0]
+                    para.paragraph_format.space_after = Pt(0)
+                    _add_text(para, gap_text(s["start"], s.get("end", s["start"]), bangla), size, unclear=True, bold=True)
+                continue
             _cell(cells[0], f"{s['speaker']}\n{format_timestamp(s['start'])}", size=9)
-            _cell(cells[1], s["bn"], size=10.5)
-            _cell(cells[2], s.get("en", ""), size=10)
+            for c, text, size in ((cells[1], s["bn"], 10.5), (cells[2], s.get("en", ""), 10)):
+                c.text = ""
+                para = c.paragraphs[0]
+                para.paragraph_format.space_after = Pt(0)
+                _add_text(para, text, size, unclear=bool(s.get("uncertain")))
         _table_borders(table, "A0A0A0")
         _widths(table, widths)
     else:

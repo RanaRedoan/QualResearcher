@@ -1,4 +1,4 @@
-<div class="np-head"><strong>Notifications</strong></div>
+{% load kothon %}<div class="np-head"><strong>Notifications</strong></div>
 <div class="np-list">
   {% for n in items %}
   <a class="np-item {{ n.kind }}{% if not n.read_at %} unread{% endif %}" href="{{ n.url|default:'#' }}">
@@ -6,7 +6,7 @@
     <span class="np-text">
       <span class="np-title">{{ n.title }}</span>
       {% if n.body %}<span class="np-body">{{ n.body }}</span>{% endif %}
-      <span class="np-time">{{ n.created_at|timesince }} ago</span>
+      <span class="np-time">{{ n.created_at|ago }}</span>
     </span>
   </a>
   {% empty %}

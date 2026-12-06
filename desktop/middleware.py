@@ -39,6 +39,6 @@ class DesktopMiddleware:
         if not store.api_key() and not path.startswith(self.OPEN_PREFIXES):
             return redirect(reverse("desktop_setup"))
         # pages that make no sense in the app (sign-up, pricing, password reset …)
-        if path.startswith(("/accounts/", "/billing/", "/pricing/", "/terms/")) or path == "/":
+        if path.startswith(("/accounts/", "/billing/", "/pricing/", "/terms/")) or path == "/":  # not /bills/
             return redirect(reverse("dashboard"))
         return self.get_response(request)

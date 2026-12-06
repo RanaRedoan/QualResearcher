@@ -10,5 +10,6 @@ urlpatterns = [
     path("billing/", include("billing.urls")),
     path("app/", include("transcription.urls")),
     path("desktop/", include("desktop.urls")),
+    path("bills/", include("invoices.urls")),
     path("", include("pages.urls")),
 ]

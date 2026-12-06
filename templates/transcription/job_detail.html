@@ -80,11 +80,12 @@
       <div class="scrollbox" id="live-scroll" tabindex="0" aria-label="Transcript so far">
         <div class="transcript live" id="live">
           {% for seg in job.available_segments %}
+          {% if seg.gap %}{% include "transcription/_gap.html" with actions=False %}{% else %}
           <div class="turn{% if seg.speaker == 'Interviewer' or seg.speaker == 'Moderator' %} q{% endif %}{% if seg.uncertain %} uncertain{% endif %}">
             <div class="who"><span class="role">{{ seg.speaker|bn_label }}</span> <span class="t">{{ seg.start|hms }}</span></div>
             <div class="text">{{ seg.bn }}</div>
           </div>
-          {% endfor %}
+          {% endif %}{% endfor %}
         </div>
       </div>
       <div class="panel-foot">
@@ -96,6 +97,14 @@
 
   {% if job.status == "done" %}
     {% if job.error %}<div class="notice warning small">{{ job.error }}</div>{% endif %}
+    {% if job.gap_count %}
+    <div class="notice error small gap-summary">
+      <strong>{{ job.gap_count }} part{{ job.gap_count|pluralize }} to type by hand.</strong>
+      Gemini would not write
+      {% for g in job.gaps %}<a href="#gap-{{ g.start|floatformat:'0' }}">{{ g.start|hms }}–{{ g.end|hms }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}.
+      Click a time to go there, then listen and type it, or try again.
+    </div>
+    {% endif %}
     {% if job.uncertain_count %}<div class="notice warning small">{{ job.uncertain_count }} passage{{ job.uncertain_count|pluralize }} {{ job.uncertain_count|pluralize:"was,were" }} hard to hear (underlined in yellow). Please check against the audio.</div>{% endif %}
 
     {% include "transcription/_ai_note.html" %}
@@ -117,12 +126,13 @@
       <div class="scrollbox tall" tabindex="0" aria-label="Transcript">
         <div class="transcript view-both" id="transcript">
           {% for seg in job.segments %}
-          <div class="turn{% if seg.speaker == 'Interviewer' or seg.speaker == 'Moderator' %} q{% endif %}{% if seg.uncertain %} uncertain{% endif %}">
-            <div class="who"><span class="role">{{ seg.speaker|bn_label }}</span> <span class="t">{{ seg.start|hms }}</span></div>
+          {% if seg.gap %}{% include "transcription/_gap.html" with actions=True %}{% else %}
+          <div class="turn{% if seg.speaker == 'Interviewer' or seg.speaker == 'Moderator' %} q{% endif %}{% if seg.uncertain %} uncertain{% endif %}{% if seg.manual %} manual{% endif %}">
+            <div class="who"><span class="role">{{ seg.speaker|bn_label }}</span> <span class="t">{{ seg.start|hms }}{% if seg.manual %} · typed{% endif %}</span></div>
             <div class="text">{{ seg.bn }}</div>
             {% if seg.en %}<div class="en">{{ seg.en }}</div>{% endif %}
           </div>
-          {% endfor %}
+          {% endif %}{% endfor %}
         </div>
       </div>
       <div class="panel-foot"><span>Scroll inside the box to read the whole transcript.</span><span class="faint">{% if DESKTOP %}“Save as Word…” asks where to save it.{% else %}Download the Word file above to keep it.{% endif %}</span></div>
@@ -143,6 +153,7 @@
 </div>
 {% endblock %}
 {% block scripts %}
+{% if job.status == "done" %}{% for g in job.gaps %}{% if g.retrying and forloop.first %}<script>setTimeout(function () { location.reload(); }, 6000);</script>{% endif %}{% endfor %}{% endif %}
 {% if job.status == "done" and job.has_english %}
 <script>
 document.querySelectorAll("#tabs button").forEach(function (b) {
@@ -177,6 +188,8 @@ document.querySelectorAll("#tabs button").forEach(function (b) {
     lastKey = key;
     var keep = box.scrollTop;
     document.getElementById("live").innerHTML = d.turns.map(function (t) {
+      if (t.gap) return '<div class="turn gap"><div class="who"><span class="role">Missing</span><span class="t">' + t.t + ' – ' + t.t2 +
+             '</span></div><div class="text"><div class="gap-msg">Gemini would not write this part. You can type it when the transcript is finished.</div></div></div>';
       return '<div class="turn' + (t.q ? ' q' : '') + (t.u ? ' uncertain' : '') + '"><div class="who"><span class="role">' + esc(t.who) +
              '</span> <span class="t">' + t.t + '</span></div><div class="text">' + esc(t.text) + '</div></div>';
     }).join("");

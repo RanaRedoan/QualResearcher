@@ -122,6 +122,75 @@ def translate_job(job_id):
     _desktop_event(job, "translated")
 
 
+def _find_gap(job, start):
+    for i, seg in enumerate(job.segments or []):
+        if seg.get("gap") and abs(seg["start"] - start) < 0.05:
+            return i, seg
+    return None, None
+
+
+@shared_task(acks_late=True, max_retries=0, time_limit=60 * 60)
+def retry_gap(job_id, start):
+    """Send one held-back stretch (plus a second on each side) to Gemini again and put what comes
+    back in its place. Anything still held back stays marked."""
+    import shutil
+    import tempfile
+    from pathlib import Path
+
+    from . import audio
+
+    job = Job.objects.filter(pk=job_id).first()
+    if not job:
+        return
+    idx, gap = _find_gap(job, start)
+    if gap is None:
+        return
+    if not job.has_audio:
+        gap.pop("retrying", None)
+        _update(job, segments=job.segments)
+        return
+    workdir = Path(tempfile.mkdtemp(prefix=f"gap{job.pk}_"))
+    try:
+        begin = max(0.0, gap["start"] - 1)
+        end = min(job.duration_seconds, gap["end"] + 1)
+        clip = workdir / "gap.mp3"
+        result = audio._run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{begin:.2f}",
+                             "-i", str(job.audio_path), "-t", f"{end - begin:.2f}", "-vn", "-ac", "1",
+                             "-ar", "16000", "-c:a", "libmp3lame", "-b:a", "48k", str(clip)], timeout=600)
+        if result.returncode != 0 or not clip.exists():
+            raise RuntimeError("ffmpeg could not cut this part of the audio")
+        piece = audio.Chunk(path=clip, offset=begin, duration=end - begin)
+        with gemini.use_key(job.gemini_key_id):
+            new = pipeline.transcribe_chunk(job, piece, 1, 1, job.segments[:idx])
+            if job.has_english and any(not s.get("gap") for s in new):
+                pipeline.translate_segments(new)
+        job.refresh_from_db()
+        idx, gap = _find_gap(job, start)
+        if gap is None:
+            return
+        job.segments[idx:idx + 1] = new
+        job.segments = pipeline.merge_gaps(job.segments)
+        _update(job, segments=job.segments, progress_note="Ready")
+        if settings.DESKTOP:
+            from desktop.notify import notify
+
+            left = [s for s in new if s.get("gap")]
+            notify("done" if not left else "failed",
+                   f"“{job.title}”: missing part {'filled' if not left else 'still held back'}",
+                   "The part was transcribed. Please check it against the audio." if not left else
+                   "Gemini still would not write this part. Listen to it and type it on the transcript page.",
+                   job.get_absolute_url(), key=f"gap:{job.pk}:{start}:{timezone.now().timestamp():.0f}")
+    except Exception:
+        log.exception("Retrying the gap at %s in job %s failed", start, job_id)
+        job.refresh_from_db()
+        idx, gap = _find_gap(job, start)
+        if gap is not None:
+            gap.pop("retrying", None)
+            _update(job, segments=job.segments)
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+
+
 def _notify_done(job):
     if settings.EMAIL_BACKEND.endswith("console.EmailBackend"):
         return

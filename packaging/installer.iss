@@ -55,6 +55,8 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\QualResearcher.exe"; Tasks: d
 
 [Run]
 Filename: "{app}\QualResearcher.exe"; Description: "Open {#AppName} now"; Flags: nowait postinstall skipifsilent
+; an update started from inside the app runs silently: open the new version when it is done
+Filename: "{app}\QualResearcher.exe"; Flags: nowait; Check: WizardSilent
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"

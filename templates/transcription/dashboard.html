@@ -1,26 +1,70 @@
 {% extends "base.html" %}
+{% load kothon %}
 {% block title %}Transcripts — {{ SITE_NAME }}{% endblock %}
 {% block content %}
 {% if DESKTOP %}
-<div class="home-pane">
-  {% if jobs %}
-    <div class="eyebrow">{% if user.full_name %}Hello, {{ user.full_name }}{% else %}Hello{% endif %}</div>
-    <h1>Transcripts</h1>
-    <div class="stats">
-      <div class="stat"><div class="k">Minutes transcribed</div><div class="v">{{ total_minutes }}</div></div>
-      <div class="stat"><div class="k">In progress</div><div class="v">{{ active_count }}</div></div>
-      <div class="stat"><div class="k">Ready</div><div class="v">{{ done_count }}</div></div>
-    </div>
-    <p class="muted">Pick a transcript from the list to read it or save it as Word, or start a new one.</p>
-    <div class="actions"><a class="btn" href="{% url 'upload' %}">New transcription</a></div>
-  {% else %}
+<div class="ov">
+  <div class="ov-head">
+    <h1>Overview</h1>
+    <span class="ov-date">{% if user.full_name %}Hello, {{ user.full_name }} · {% endif %}{% now "j F Y" %}</span>
+  </div>
+
+  {% if not jobs %}
     <a class="first-drop" href="{% url 'upload' %}">
       <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg>
       <strong>Start your first transcript</strong>
       <span>Choose an interview recording. MP3, WAV, M4A, OGG or MP4, any length.</span>
     </a>
+  {% else %}
+  <div class="ov-tiles">
+    <div class="ov-tile accent"><div class="k">Minutes transcribed</div><div class="v">{{ ov.total_minutes }}</div><div class="s">≈ {{ ov.total_hours }} hours of audio</div></div>
+    <a class="ov-tile" {% if ov.first_unsaved %}href="{{ ov.first_unsaved.get_absolute_url }}"{% endif %}><div class="k">Ready</div><div class="v">{{ ov.ready }}</div>
+      <div class="s">{% if ov.unsaved %}{{ ov.unsaved }} not saved as Word yet{% else %}All saved as Word{% endif %}</div></a>
+    <a class="ov-tile" {% if ov.first_active %}href="{{ ov.first_active.get_absolute_url }}"{% endif %}><div class="k">In progress</div><div class="v">{{ ov.active }}</div>
+      <div class="s">{% if ov.first_active %}{{ ov.first_active.title|truncatechars:22 }} · {{ ov.first_active.progress }}%{% else %}Nothing running{% endif %}</div></a>
+    <a class="ov-tile{% if ov.stopped %} warn{% endif %}" {% if ov.first_stopped %}href="{{ ov.first_stopped.get_absolute_url }}"{% endif %}><div class="k">Stopped</div><div class="v">{{ ov.stopped }}</div>
+      <div class="s">{% if ov.stopped %}Continue from where it stopped{% else %}None{% endif %}</div></a>
+  </div>
+
+  <div class="ov-grid">
+    <div class="ov-box ov-chart">
+      <div class="ch-head">
+        <div>
+          <div class="ch-title">Minutes transcribed per week</div>
+          <div class="ch-sub" id="ch-sub"></div>
+        </div>
+        <div class="seg" role="group" aria-label="How many weeks to show">
+          <button type="button" data-n="4">4 weeks</button><button type="button" data-n="8" class="on">8 weeks</button><button type="button" data-n="12">12 weeks</button>
+        </div>
+      </div>
+      <div class="ch-wrap" id="ch"></div>
+      <div class="ch-legend"><span><i style="background:#5e9e78"></i>Earlier weeks</span><span><i style="background:#1d6b43"></i>This week</span><span><i class="dash"></i>Average</span></div>
+    </div>
+    <div>
+      <div class="ov-title">Recent activity</div>
+      <div class="ov-box">
+        {% for n in ov.activity %}
+        <a class="ov-row" href="{{ n.url|default:'#' }}"><span class="dot {% if n.kind == 'failed' %}red{% elif n.kind == 'info' %}grey{% endif %}"></span>
+          <span class="ov-row-main"><span class="ov-row-title">{{ n.title }}</span><span class="ov-row-meta">{{ n.created_at|ago }}</span></span></a>
+        {% empty %}
+        <p class="ov-empty">Nothing yet. Notes about finished or stopped transcripts appear here.</p>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+
+  {% if ov.keys %}
+  <div class="ov-title">Minutes by Gemini key</div>
+  <div class="ov-box ov-keys">
+    {% for k in ov.keys %}
+    <div class="ov-key"><div class="ov-row-title">{{ k.name }}{% if k.default %} <span class="faint">· default</span>{% endif %}</div>
+      <div class="bar"><span style="width:{{ k.pct }}%"></span></div><div class="ov-row-meta">{{ k.minutes }} min</div></div>
+    {% endfor %}
+  </div>
+  {% endif %}
   {% endif %}
 </div>
+{{ ov.weeks|json_script:"weeks-data" }}
 {% else %}
 <div class="wrap">
   <div class="page-head">
@@ -76,4 +120,68 @@
 </div>
 {% endif %}
 {% if active_count and not DESKTOP %}<script>setTimeout(function () { location.reload(); }, 15000);</script>{% endif %}
+{% if DESKTOP and jobs %}<script>
+(function () {
+  var all = JSON.parse(document.getElementById("weeks-data").textContent);
+  var box = document.getElementById("ch"), sub = document.getElementById("ch-sub");
+  var buttons = document.querySelectorAll(".seg button");
+  function draw(count) {
+    var data = all.slice(-count);
+    var W = 600, H = 210, L = 34, R = 46, T = 18, B = 26;
+    var peakVal = Math.max.apply(null, data.map(function (d) { return d.m; }).concat([10]));
+    var step = Math.pow(10, Math.floor(Math.log10(peakVal))) / 2;
+    while (peakVal / step > 5) step *= 2;
+    var max = Math.ceil(peakVal * 1.08 / step) * step, pw = W - L - R, ph = H - T - B;
+    var bw = pw / data.length, barW = Math.min(34, bw * 0.56);
+    var avg = Math.round(data.reduce(function (s, d) { return s + d.m; }, 0) / data.length);
+    var peak = data.reduce(function (a, d) { return d.m > a.m ? d : a; }, data[0]);
+    function y(v) { return T + ph - v / max * ph; }
+    var s = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Minutes transcribed per week">';
+    for (var g = 0; g <= max + 0.001; g += step) {
+      s += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + y(g) + '" y2="' + y(g) + '" stroke="' + (g ? '#eef1ef' : '#cfd8d2') + '"/>';
+      s += '<text x="' + (L - 7) + '" y="' + (y(g) + 3) + '" font-size="9.5" fill="#8a968f" text-anchor="end">' + g + '</text>';
+    }
+    data.forEach(function (d, i) {
+      var cx = L + bw * i + bw / 2, x = cx - barW / 2, last = i === data.length - 1;
+      var h = d.m / max * ph, top = y(d.m), r = Math.min(4, h);
+      if (d.m > 0) {
+        s += '<path class="bar" data-i="' + i + '" fill="' + (last ? '#1d6b43' : '#5e9e78') + '" d="M' + x + ',' + y(0) + ' V' + (top + r) +
+             ' Q' + x + ',' + top + ' ' + (x + r) + ',' + top + ' H' + (x + barW - r) + ' Q' + (x + barW) + ',' + top + ' ' + (x + barW) + ',' + (top + r) + ' V' + y(0) + ' Z"/>';
+      } else {
+        s += '<rect class="bar" data-i="' + i + '" x="' + x + '" y="' + (y(0) - 2) + '" width="' + barW + '" height="2" fill="#cfd8d2"/>';
+      }
+      s += '<rect class="hit" data-i="' + i + '" x="' + (L + bw * i) + '" y="' + T + '" width="' + bw + '" height="' + ph + '" fill="transparent"/>';
+      var lab = last ? 'This week' : d.w, show = last || count <= 8 || i % 2 === 0;
+      if (show) s += '<text x="' + cx + '" y="' + (H - 8) + '" font-size="9.5" fill="' + (last ? '#17231c' : '#8a968f') + '" font-weight="' + (last ? 600 : 400) + '" text-anchor="middle">' + lab + '</text>';
+      if ((last || d === peak) && d.m > 0) s += '<text x="' + cx + '" y="' + (top - 6) + '" font-size="10.5" font-weight="600" fill="#17231c" text-anchor="middle">' + d.m + '</text>';
+    });
+    if (avg > 0) {
+      s += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + y(avg) + '" y2="' + y(avg) + '" stroke="#8a968f" stroke-width="1.2" stroke-dasharray="4 4"/>';
+      s += '<text x="' + (W - R + 6) + '" y="' + (y(avg) + 3.5) + '" font-size="9.5" fill="#536159">avg ' + avg + '</text>';
+    }
+    s += '</svg><div class="ch-tip" hidden></div>';
+    box.innerHTML = s;
+    var cur = data[data.length - 1].m, prev = data.length > 1 ? data[data.length - 2].m : 0, diff = cur - prev;
+    sub.innerHTML = 'This week <b>' + cur + ' min</b>' + (data.length > 1 ? ' · <span class="' + (diff >= 0 ? 'up' : 'down') + '">' +
+      (diff >= 0 ? '▲ ' : '▼ ') + Math.abs(diff) + '</span> vs last week' : '') + ' · weekly average <b>' + avg + ' min</b>';
+    var tip = box.querySelector(".ch-tip");
+    box.querySelectorAll(".hit").forEach(function (h) {
+      h.addEventListener("mouseenter", function () {
+        var d = data[+h.dataset.i], bar = box.querySelector('.bar[data-i="' + h.dataset.i + '"]');
+        var rb = bar.getBoundingClientRect(), rw = box.getBoundingClientRect();
+        tip.innerHTML = '<b>' + d.m + ' min</b><br><span>Week of ' + d.w + ' · ' + d.n + ' recording' + (d.n === 1 ? '' : 's') + '</span>';
+        tip.style.left = (rb.left - rw.left + rb.width / 2) + 'px'; tip.style.top = (rb.top - rw.top) + 'px'; tip.hidden = false;
+        bar.setAttribute("opacity", "0.85");
+      });
+      h.addEventListener("mouseleave", function () { tip.hidden = true; box.querySelectorAll(".bar").forEach(function (b) { b.removeAttribute("opacity"); }); });
+    });
+  }
+  buttons.forEach(function (b) {
+    b.addEventListener("click", function () {
+      buttons.forEach(function (x) { x.classList.remove("on"); }); b.classList.add("on"); draw(+b.dataset.n);
+    });
+  });
+  draw(8);
+})();
+</script>{% endif %}
 {% endblock %}

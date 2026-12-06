@@ -21,7 +21,8 @@ L, R = 18, 192  # A4 is 210 mm wide; 18 mm margins
 W = R - L
 TABLE_COLS = [("#", 8, "L"), ("Transcript", 70, "L"), ("Service", 28, "L"), ("Duration", 17, "R"),
               ("Minutes", 15, "R"), ("Rate", 12, "R"), ("Amount (BDT)", 24, "R")]
-ROW_H = 13
+ROW_H = 12
+FOOTER_TOP = 280  # content stops here; the page footer starts at 284 mm
 
 
 def _fmt_date(d):
@@ -154,7 +155,7 @@ def build_pdf(invoice) -> bytes:
 
     y = table_header(104)
     for n, item in enumerate(items, 1):
-        if y + ROW_H > 270:
+        if y + ROW_H > FOOTER_TOP:
             pdf.add_page()
             y = table_header(20)
         x = L
@@ -176,8 +177,11 @@ def build_pdf(invoice) -> bytes:
         y += ROW_H
         pdf.line(L, y, R, y)
 
-    # ---- totals, amount in words, payment details, signatures need about 80 mm
-    if y > 190:
+    # ---- totals, amount in words, payment details and the note go on the same page as the table's
+    # last row when they fit; only when that page is full do they move to a new page
+    pay_lines = invoice.payment_details.strip().splitlines()[:4] if invoice.payment_details.strip() else []
+    needed = 5 + (31.5 if invoice.discount else 25.5) + (8 + 5 * len(pay_lines) if pay_lines else 0) + 11
+    if y + needed > FOOTER_TOP:
         pdf.add_page()
         y = 20
     y += 5
@@ -204,25 +208,19 @@ def build_pdf(invoice) -> bytes:
     pdf.multi_cell(95, 5, taka_in_words(invoice.total))
 
     y = line_y + 18
-    if invoice.payment_details.strip():
+    if pay_lines:
         label(L, y, "Payment details")
         t(9, "")
-        for i, line in enumerate(invoice.payment_details.strip().splitlines()[:4]):
+        for i, line in enumerate(pay_lines):
             pdf.set_xy(L, y + 5 + i * 5)
             pdf.cell(W, 5, fit(line, W))
+        y += 8 + 5 * len(pay_lines)
 
-    # ---- signatures
-    y = 252
-    pdf.set_draw_color(*INK)
-    pdf.set_line_width(0.3)
-    for x, lab, sub in [(L, "Prepared by", invoice.provider_name or ""), (R - 70, "Received / approved by", "Name")]:
-        pdf.line(x, y, x + 70, y)
-        pdf.set_xy(x, y + 1.8)
-        t(8.8, "B")
-        pdf.cell(70, 5, lab)
-        pdf.set_xy(x, y + 6.6)
-        t(8, "", MUTED)
-        pdf.cell(42, 4.5, fit(sub, 40))
-        pdf.cell(28, 4.5, "Date: ________", align="R")
+    # ---- note instead of signature lines
+    pdf.set_fill_color(*TINT)
+    pdf.rect(L, y + 2, W, 8, style="F")
+    pdf.set_xy(L, y + 2)
+    t(8.3, "", MUTED)
+    pdf.cell(W, 8, "This is a system-generated bill. No signature is required.", align="C")
 
     return bytes(pdf.output())

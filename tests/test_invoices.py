@@ -131,6 +131,14 @@ def test_pdf_download_and_long_bills_continue_on_a_new_page(client, app):
     reader = PdfReader(io.BytesIO(client.get(reverse("bill_pdf", args=[long.pk])).content))
     assert len(reader.pages) >= 2
     assert "Page 2 of" in reader.pages[1].extract_text()
+    assert "system-generated" in reader.pages[-1].extract_text() and "Prepared by" not in reader.pages[-1].extract_text()
+
+    # nine recordings: the table, totals and note all fit on one page
+    nine = _bill(9, number="QR-2026-0003")
+    nine.payment_details = "bKash: 01700000000"
+    nine.save()
+    reader = PdfReader(io.BytesIO(client.get(reverse("bill_pdf", args=[nine.pk])).content))
+    assert len(reader.pages) == 1 and "system-generated" in reader.pages[0].extract_text()
 
 
 def test_save_pdf_where_the_user_chose(client, app, tmp_path):

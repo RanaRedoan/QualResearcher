@@ -59,6 +59,7 @@
       </div>
     </div>
     {% if invoice.payment_details %}<div class="pp-pay"><div class="pp-label">Payment details</div>{{ invoice.payment_details|linebreaksbr }}</div>{% endif %}
+    <p class="pp-note">This is a system-generated bill. No signature is required.</p>
   </div>
 
   <form method="post" action="{% url 'bill_delete' invoice.pk %}" onsubmit="return confirm('Delete bill {{ invoice.number }}? Its transcripts can then be billed again.');" style="margin-top:1rem">{% csrf_token %}

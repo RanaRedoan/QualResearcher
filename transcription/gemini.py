@@ -86,12 +86,6 @@ TRANSLATION_SCHEMA = {
     "required": ["items"],
 }
 
-SPEAKER_SCHEMES = {
-    "FGD": 'Use "Moderator" for the facilitator, "Note-taker" if they speak, and "Participant 1", '
-           '"Participant 2", … for group members (number them in the order they first speak).',
-    "default": 'Use "Interviewer" for the person asking questions and "Respondent" for the person '
-               'answering. Anyone else who speaks: "Other 1", "Other 2", ….',
-}
 
 
 def english_rule():
@@ -104,7 +98,9 @@ def english_rule():
 
 def transcription_prompt(*, interview_type, context_notes, expected_speakers, chunk_no, chunk_total,
                          previous_tail, known_speakers):
-    speakers = SPEAKER_SCHEMES.get(interview_type, SPEAKER_SCHEMES["default"])
+    from .recording_types import speaker_scheme
+
+    speakers = speaker_scheme(interview_type)
     parts = [
         "You are an expert Bangla transcriptionist working for social-science researchers.",
         "Transcribe this audio clip VERBATIM in Bangla (Bengali script).",

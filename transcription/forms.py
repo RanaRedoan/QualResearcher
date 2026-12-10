@@ -10,8 +10,10 @@ class UploadForm(forms.Form):
     audio = forms.FileField(label="Audio or video file",
                             widget=forms.ClearableFileInput(attrs={"accept": "audio/*,video/*"}))
     title = forms.CharField(max_length=200, label="Title", help_text="e.g. IDI-07 Female garment worker, Gazipur")
-    interview_type = forms.ChoiceField(choices=Job.InterviewType.choices, initial=Job.InterviewType.IDI)
-    expected_speakers = forms.IntegerField(min_value=1, max_value=20, required=False, label="Number of speakers")
+    interview_type = forms.ChoiceField(choices=Job.InterviewType.choices, initial=Job.InterviewType.IDI,
+                                       label="Recording type", widget=forms.RadioSelect)
+    expected_speakers = forms.IntegerField(min_value=1, max_value=200, required=False, label="How many people speak?",
+                                           help_text="About is fine")
     context_notes = forms.CharField(
         required=False, widget=forms.Textarea(attrs={"rows": 3}), max_length=2000,
         label="Context for the AI",
@@ -37,6 +39,7 @@ class UploadForm(forms.Form):
     interview_date = forms.DateField(required=False, widget=forms.DateInput(attrs={"type": "date"}))
     interviewer = forms.CharField(max_length=120, required=False)
     other = forms.CharField(max_length=300, required=False, label="Other notes")
+    agenda = forms.CharField(max_length=300, required=False, label="Agenda / topic")
 
     consent = forms.BooleanField(
         required=True,
@@ -59,7 +62,7 @@ class UploadForm(forms.Form):
             del self.fields["gemini_key"]
 
     DEMOGRAPHIC_KEYS = ("respondent_id", "age", "gender", "location", "occupation", "education",
-                        "interview_date", "interviewer", "other")
+                        "interview_date", "interviewer", "agenda", "other")
 
     def clean_audio(self):
         f = self.cleaned_data["audio"]

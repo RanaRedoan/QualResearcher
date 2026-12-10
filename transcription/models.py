@@ -16,11 +16,16 @@ class Job(models.Model):
         DONE = "done", "Ready"
         FAILED = "failed", "Failed"
 
-    class InterviewType(models.TextChoices):
+    class InterviewType(models.TextChoices):  # names and speaker rules: transcription/recording_types.py
         IDI = "IDI", "In-depth interview (IDI)"
         KII = "KII", "Key informant interview (KII)"
         FGD = "FGD", "Focus group discussion (FGD)"
         CASE = "CASE", "Case study"
+        MEETING = "MEETING", "Meeting"
+        CLASS = "CLASS", "Class / lecture"
+        WORKSHOP = "WORKSHOP", "Workshop / training"
+        PANEL = "PANEL", "Panel / talk show"
+        SPEECH = "SPEECH", "Speech"
         OTHER = "OTHER", "Other"
 
     public_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
@@ -62,6 +67,8 @@ class Job(models.Model):
     live_segments = models.JSONField(default=list, blank=True)
     # desktop app: which saved Gemini key (by its id) this job uses; empty = the default key
     gemini_key_id = models.CharField(max_length=32, blank=True)
+    # how many stretches are still to be typed by hand (kept in step with segments by save(), for the list)
+    open_gaps = models.PositiveSmallIntegerField(default=0)
     # first time a Word file was saved or downloaded (home page: "not saved as Word yet")
     exported_at = models.DateTimeField(null=True, blank=True)
 
@@ -107,6 +114,35 @@ class Job(models.Model):
     @staticmethod
     def minutes_for(duration_seconds):
         return max(settings.MIN_BILLABLE_MINUTES, math.ceil(duration_seconds / 60))
+
+    def save(self, *args, **kwargs):
+        if "segments" not in self.get_deferred_fields():
+            self.open_gaps = min(sum(1 for s in (self.segments or []) if s.get("gap")), 32767)
+            fields = kwargs.get("update_fields")
+            if fields is not None and "segments" in fields and "open_gaps" not in fields:
+                kwargs["update_fields"] = [*fields, "open_gaps"]
+        super().save(*args, **kwargs)
+
+    @property
+    def badge(self):
+        from .recording_types import badge
+
+        return badge(self.interview_type)
+
+    def list_state(self, stalled=False):
+        """(state, text) for one line of the transcript list: state is ok, run, bad or wait."""
+        if stalled:
+            return "bad", "Stopped"
+        if self.status == self.Status.FAILED:
+            return "bad", "Failed"
+        if self.status == self.Status.DONE:
+            if self.open_gaps:
+                return "bad", f"{self.open_gaps} part{'s' if self.open_gaps > 1 else ''} to type"
+            return "ok", "Ready"
+        if self.status == self.Status.QUEUED:
+            return "wait", "Waiting"
+        verb = "Translating" if self.status == self.Status.TRANSLATING else "Transcribing"
+        return "run", f"{verb} {self.progress}%"
 
     @property
     def duration_display(self):

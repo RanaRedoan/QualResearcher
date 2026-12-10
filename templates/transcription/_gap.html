@@ -16,7 +16,7 @@
       <summary>Type it yourself</summary>
       <form method="post" action="{% url 'job_gap_fill' job.public_id seg.start %}">{% csrf_token %}
         <label class="gap-speaker">Speaker
-          <select name="speaker">{% for sp in speaker_choices %}<option value="{{ sp }}"{% if sp == "Respondent" %} selected{% endif %}>{{ sp|bn_label }}</option>{% endfor %}</select>
+          <select name="speaker">{% for sp in speaker_choices %}<option value="{{ sp }}"{% if forloop.first %} selected{% endif %}>{{ sp|bn_label }}</option>{% endfor %}</select>
         </label>
         <textarea name="text" rows="3" placeholder="Type exactly what is said in this part (in Bangla)"></textarea>
         <button class="btn sm" type="submit">Save into the transcript</button>

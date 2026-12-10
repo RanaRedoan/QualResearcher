@@ -88,7 +88,7 @@ def upload(request):
         except audio.AudioError as exc:
             path.unlink(missing_ok=True)
             form.add_error("audio", str(exc))
-            return render(request, "transcription/upload.html", {"form": form, "balance": balance})
+            return render(request, "transcription/upload.html", {"form": form, "balance": balance, **_type_context()})
 
         cd = form.cleaned_data
         try:
@@ -127,7 +127,24 @@ def upload(request):
         else:
             messages.success(request, f"Uploaded ({job.duration_display}). Transcription has started.")
         return redirect(job)
-    return render(request, "transcription/upload.html", {"form": form, "balance": balance})
+    return render(request, "transcription/upload.html", {"form": form, "balance": balance, **_type_context()})
+
+
+def _type_context():
+    """Tiles for the upload form, and what the form's script needs to preview speaker names."""
+    from . import recording_types as rt
+    from .report import bangla_label
+
+    groups = [("Research interviews", [(c, t) for c, t in rt.TYPES.items() if t["group"] == rt.INTERVIEW]),
+              ("Other recordings", [(c, t) for c, t in rt.TYPES.items() if t["group"] == rt.SESSION])]
+    details = {"MEETING": "Meeting details", "CLASS": "Class details", "WORKSHOP": "Workshop details",
+               "PANEL": "Programme details", "SPEECH": "Speech details", "OTHER": "Recording details"}
+    info = {c: {"lead": bangla_label(t["lead"]) if t["lead"] else "",
+                "numbered": bangla_label(t["others"]) if t["others"] else "",
+                "one": bangla_label(t.get("one") or ""), "group": t["group"],
+                "details": details.get(c, "Respondent profile")}
+            for c, t in rt.TYPES.items()}
+    return {"type_groups": groups, "type_info": info}
 
 
 def _get_job(request, public_id):
@@ -139,7 +156,9 @@ def job_detail(request, public_id):
     job = _get_job(request, public_id)
     job.stalled = _is_stalled(job)
     spoken = list(dict.fromkeys(s["speaker"] for s in (job.segments or []) if not s.get("gap")))
-    ctx = {"job": job, "speaker_choices": spoken + [x for x in ("Respondent", "Interviewer") if x not in spoken]}
+    from .recording_types import default_speakers
+
+    ctx = {"job": job, "speaker_choices": spoken + [x for x in default_speakers(job.interview_type) if x not in spoken]}
     if settings.DESKTOP:
         from desktop import store
 

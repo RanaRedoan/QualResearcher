@@ -1,4 +1,4 @@
-{% load static %}<!DOCTYPE html>
+{% load static kothon %}<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -53,9 +53,12 @@
     {% for j in SIDEBAR_JOBS %}
     {% with pid=j.public_id|stringformat:"s" %}
     <a class="li{% if pid == CURRENT_JOB %} sel{% endif %}" href="{{ j.get_absolute_url }}" data-id="{{ pid }}" data-title="{{ j.title|lower }}">
-      <span class="li-title">{{ j.title }}</span>
-      <span class="li-meta"><span class="st {% if j.stalled %}stopped{% else %}{{ j.status }}{% endif %}">{% if j.stalled %}Stopped{% else %}{{ j.get_status_display }}{% endif %}</span><span>{{ j.duration_display }}</span><span>{{ j.created_at|date:"d M" }}</span></span>
-      {% if not j.is_finished and not j.stalled %}<span class="li-bar"><span style="width:{{ j.progress }}%"></span></span>{% endif %}
+      <span class="li-badge {{ j.li_state }}" title="{{ j.get_interview_type_display }}">{{ j.badge }}</span>
+      <span class="li-main">
+        <span class="li-top"><span class="li-title">{{ j.title }}</span><span class="li-when">{{ j.created_at|list_when }}</span></span>
+        <span class="li-meta">{{ j.duration_display }} · <span class="li-st {{ j.li_state }}">{{ j.li_text }}</span></span>
+        {% if j.li_state == "run" or j.li_state == "wait" %}<span class="li-bar"><span style="width:{{ j.progress }}%"></span></span>{% endif %}
+      </span>
     </a>
     {% endwith %}
     {% empty %}
@@ -74,20 +77,19 @@
 <div class="toast" id="toast" hidden role="status" aria-live="polite"></div>
 
 <div class="modal-back" id="upd" hidden>
-  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="upd-title">
-    <h2 id="upd-title">A new version is available</h2>
+  <div class="upd-box" role="dialog" aria-modal="true" aria-labelledby="upd-title">
+    <p class="upd-title" id="upd-title">Update available</p>
     <p class="upd-sub" id="upd-sub"></p>
-    <ul class="upd-notes" id="upd-notes"></ul>
-    <p class="upd-keep">Your transcripts, Gemini keys, bills and settings are kept.</p>
+    <details class="upd-new" id="upd-new"><summary>What's new</summary><ul id="upd-notes"></ul></details>
     <div class="upd-progress" id="upd-progress" hidden>
       <div class="upd-bar"><span id="upd-bar"></span></div>
       <p class="upd-msg" id="upd-msg"></p>
     </div>
     <p class="upd-error" id="upd-error" hidden></p>
-    <div class="modal-actions">
-      <button type="button" class="btn secondary" id="upd-later">Later</button>
+    <div class="upd-actions" id="upd-actions">
+      <button type="button" class="btn ghost" id="upd-later">Later</button>
       <a class="btn secondary" id="upd-page" href="#" target="_blank" rel="noopener" hidden>Open download page</a>
-      <button type="button" class="btn" id="upd-now">Update now</button>
+      <button type="button" class="btn" id="upd-now">Update</button>
     </div>
   </div>
 </div>
@@ -152,10 +154,11 @@
       d.jobs.forEach(function (j) {
         var a = document.querySelector('#job-list .li[data-id="' + j.id + '"]');
         if (!a) return;
-        var st = a.querySelector(".st");
-        st.className = "st " + j.status; st.textContent = j.label;
+        var st = a.querySelector(".li-st"), badge = a.querySelector(".li-badge");
+        st.className = "li-st " + j.state; st.textContent = j.text;
+        badge.className = "li-badge " + j.state;
         var bar = a.querySelector(".li-bar");
-        var active = ["queued", "processing", "translating"].indexOf(j.status) !== -1;
+        var active = j.state === "run" || j.state === "wait";
         if (bar && !active) bar.remove();
         if (bar && active) bar.firstElementChild.style.width = j.progress + "%";
       });
@@ -189,10 +192,11 @@
   function $(id) { return document.getElementById(id); }
   function showUpdate(d) {
     info = d;
-    $("upd-title").textContent = "QualResearcher " + d.version + " is available";
-    $("upd-sub").textContent = "You have version {{ APP_VERSION }}." + (d.notes && d.notes.length ? " What's new:" : "");
+    $("upd-title").textContent = "Update available";
+    $("upd-sub").textContent = "Version " + d.version + " · your files stay as they are";
     var ul = $("upd-notes"); ul.innerHTML = "";
     (d.notes || []).forEach(function (t) { var li = document.createElement("li"); li.textContent = t; ul.appendChild(li); });
+    $("upd-new").hidden = !(d.notes && d.notes.length); $("upd-new").open = false; $("upd-actions").hidden = false; $("upd-later").textContent = "Later";
     $("upd-page").href = d.url;
     $("upd-error").hidden = true; $("upd-progress").hidden = true;
     $("upd-now").hidden = !d.can_install; $("upd-page").hidden = !!d.can_install;
@@ -203,16 +207,17 @@
   function failed(msg) {
     clearInterval(polling);
     $("upd-progress").hidden = true;
-    $("upd-error").textContent = (msg || "The update did not work.") + " You can download the installer from the download page instead.";
-    $("upd-error").hidden = false;
-    $("upd-page").hidden = false; $("upd-now").hidden = true; $("upd-later").disabled = false;
+    $("upd-title").textContent = "Update didn't finish";
+    $("upd-error").textContent = (msg || "Something went wrong.") + " Download the installer from the download page instead.";
+    $("upd-error").hidden = false; $("upd-actions").hidden = false;
+    $("upd-page").hidden = false; $("upd-now").hidden = true; $("upd-later").disabled = false; $("upd-later").textContent = "Close";
   }
   function post(url) {
     return fetch(url, {method: "POST", credentials: "same-origin", headers: {"X-CSRFToken": csrf}})
       .then(function (r) { return r.json(); });
   }
   function install() {
-    $("upd-msg").textContent = "Installing… QualResearcher will close and open again by itself in about a minute.";
+    $("upd-msg").textContent = "Installing · the app will close and reopen by itself in about a minute";
     $("upd-bar").style.width = "100%";
     post("{% url 'desktop_update_install' %}").then(function (r) { if (!r.ok) failed(r.error); }).catch(function () {});
   }
@@ -221,17 +226,18 @@
       if (s.state === "failed") return failed("The download did not finish (" + (s.error || "network problem") + ").");
       var pct = s.percent || 0, mb = function (b) { return (b / 1048576).toFixed(1); };
       $("upd-bar").style.width = pct + "%";
-      $("upd-msg").textContent = "Downloading… " + pct + "%" + (s.total ? " (" + mb(s.done || 0) + " of " + mb(s.total) + " MB)" : "");
+      $("upd-msg").textContent = "Downloading " + pct + "%" + (s.total ? " of " + mb(s.total) + " MB" : "") + " · the app will close and reopen by itself";
       if (s.state === "ready") {
         clearInterval(polling);
-        if (s.busy) { $("upd-msg").textContent = "Downloaded. It will install when the running transcription has finished."; return; }
+        if (s.busy) { $("upd-msg").textContent = "Downloaded · it installs when the running transcription has finished"; return; }
         install();
       }
     }).catch(function () {});
   }
   $("upd-now").addEventListener("click", function () {
-    $("upd-now").disabled = true; $("upd-later").disabled = true; $("upd-error").hidden = true;
-    $("upd-progress").hidden = false; $("upd-bar").style.width = "0"; $("upd-msg").textContent = "Starting the download…";
+    $("upd-error").hidden = true; $("upd-new").hidden = true; $("upd-actions").hidden = true;
+    $("upd-title").textContent = "Updating…"; $("upd-sub").textContent = "Version " + info.version;
+    $("upd-progress").hidden = false; $("upd-bar").style.width = "0"; $("upd-msg").textContent = "Starting the download";
     post("{% url 'desktop_update_start' %}").then(function (s) {
       if (s.state === "failed") return failed(s.error);
       polling = setInterval(poll, 700); poll();

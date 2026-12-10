@@ -32,18 +32,21 @@ DEMOGRAPHIC_FIELDS = [
     ("occupation", "Occupation"),
     ("education", "Education"),
     ("interview_date", "Interview date"),
+    ("agenda", "Agenda / topic"),
     ("interviewer", "Interviewer"),
     ("other", "Notes"),
 ]
 
 _BN_ROLES = {"Interviewer": "প্রশ্নকারী", "Respondent": "উত্তরদাতা", "Moderator": "সঞ্চালক",
              "Note-taker": "নোট গ্রহণকারী", "Participant": "অংশগ্রহণকারী", "Other": "অন্যান্য",
-             "Speaker": "বক্তা"}
+             "Speaker": "বক্তা", "Chair": "সভাপতি", "Teacher": "শিক্ষক", "Student": "শিক্ষার্থী",
+             "Trainer": "প্রশিক্ষক", "Host": "উপস্থাপক", "Guest": "অতিথি", "Audience": "শ্রোতা"}
+_ROLE_RE = re.compile(r"^(" + "|".join(map(re.escape, _BN_ROLES)) + r")\s*(\d*)$")
 
 
 def bangla_label(label):
     """'Participant 3' → 'অংশগ্রহণকারী ৩'; unknown labels are kept as they are."""
-    m = re.match(r"^(Interviewer|Respondent|Moderator|Note-taker|Participant|Other|Speaker)\s*(\d*)$", label.strip())
+    m = _ROLE_RE.match(label.strip())
     if not m:
         return label
     return (_BN_ROLES[m.group(1)] + (" " + m.group(2).translate(BN_DIGITS) if m.group(2) else "")).strip()
@@ -264,12 +267,17 @@ def _front_matter(doc, job, width_cm, partial_note=None):
         _para(doc, partial_note, size=10, bold=True, align=WD_ALIGN_PARAGRAPH.CENTER, after=16)
 
     speakers = list(dict.fromkeys(s["speaker"] for s in job.segments if not s.get("gap")))
-    rows = [("Interview type", job.get_interview_type_display()),
+    from .recording_types import is_interview
+
+    interview = is_interview(job.interview_type)
+    rows = [("Interview type" if interview else "Recording type", job.get_interview_type_display()),
             ("Duration", job.duration_display),
             ("Speakers", "; ".join(speakers) or "-"),
             ("Audio file", job.original_filename)]
     demo = job.demographics or {}
-    rows[1:1] = [(label, str(demo[key]).strip()) for key, label in DEMOGRAPHIC_FIELDS if str(demo.get(key, "")).strip()]
+    session_labels = {} if interview else {"interview_date": "Date", "location": "Place"}
+    rows[1:1] = [(session_labels.get(key, label), str(demo[key]).strip())
+                 for key, label in DEMOGRAPHIC_FIELDS if str(demo.get(key, "")).strip()]
 
     table = doc.add_table(rows=0, cols=2)
     table.alignment = WD_TABLE_ALIGNMENT.CENTER

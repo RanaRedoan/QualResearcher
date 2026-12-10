@@ -42,6 +42,7 @@ def desktop(request):
         jobs = list(user.jobs.defer("segments", "partial", "live_segments")[:300])
         for j in jobs:
             j.stalled = (not j.is_finished) and not runner.is_alive_here(j.pk)
+            j.li_state, j.li_text = j.list_state(j.stalled)
         ctx["SIDEBAR_JOBS"] = jobs
         match = getattr(request, "resolver_match", None)
         ctx["CURRENT_JOB"] = str(match.kwargs.get("public_id", "")) if match else ""

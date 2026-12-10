@@ -261,8 +261,10 @@ def jobs_json(request):
     out = []
     for j in request.user.jobs.defer("segments", "partial", "live_segments")[:300]:
         stalled = (not j.is_finished) and not runner.is_alive_here(j.pk)
+        state, text = j.list_state(stalled)
         out.append({"id": str(j.public_id), "status": "stopped" if stalled else j.status,
-                    "label": "Stopped" if stalled else j.get_status_display(), "progress": j.progress})
+                    "label": "Stopped" if stalled else j.get_status_display(), "progress": j.progress,
+                    "state": state, "text": text})
     from .models import Notification
 
     latest = Notification.objects.first()

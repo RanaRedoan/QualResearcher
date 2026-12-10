@@ -41,23 +41,44 @@
 
     <div class="section-label">Details</div>
     {% include "_field.html" with field=form.title %}
-    <div class="form-grid">
-      {% include "_field.html" with field=form.interview_type %}
-      {% include "_field.html" with field=form.expected_speakers %}
+    <div class="field">
+      <label>Recording type</label>
+      {% for group_name, group in type_groups %}
+      <div class="type-group">{{ group_name }}</div>
+      <div class="type-tiles">
+        {% for code, t in group %}
+        <label class="type-tile"><input type="radio" name="interview_type" value="{{ code }}"{% if form.interview_type.value == code %} checked{% endif %}>
+          <b>{{ t.tile }}</b><span>{{ t.hint }}</span></label>
+        {% endfor %}
+      </div>
+      {% endfor %}
+      {{ form.interview_type.errors }}
+    </div>
+    <div class="speakers-row">
+      <div class="field">
+        <label for="id_expected_speakers">How many people speak? <span class="optional">· optional</span></label>
+        {{ form.expected_speakers }}
+        <div class="help">About is fine</div>
+      </div>
+      <div class="field">
+        <label>Speakers will be named</label>
+        <div class="speaker-preview" id="speaker-preview" lang="bn"></div>
+      </div>
     </div>
     {% include "_field.html" with field=form.context_notes %}
 
-    <details class="more">
-      <summary>Respondent profile <span class="optional">· printed at the top of the Word file</span></summary>
+    <details class="more" id="details-box">
+      <summary><span id="details-title">Respondent profile</span> <span class="optional">· printed at the top of the Word file</span></summary>
       <div class="form-grid">
-        {% include "_field.html" with field=form.respondent_id %}
-        {% include "_field.html" with field=form.interview_date %}
-        {% include "_field.html" with field=form.age %}
-        {% include "_field.html" with field=form.gender %}
-        {% include "_field.html" with field=form.location %}
-        {% include "_field.html" with field=form.occupation %}
-        {% include "_field.html" with field=form.education %}
-        {% include "_field.html" with field=form.interviewer %}
+        <div data-only="interview">{% include "_field.html" with field=form.respondent_id %}</div>
+        <div data-label-interview="Interview date" data-label-session="Date">{% include "_field.html" with field=form.interview_date %}</div>
+        <div data-only="interview">{% include "_field.html" with field=form.age %}</div>
+        <div data-only="interview">{% include "_field.html" with field=form.gender %}</div>
+        <div data-label-interview="Location" data-label-session="Place / online">{% include "_field.html" with field=form.location %}</div>
+        <div data-only="session">{% include "_field.html" with field=form.agenda %}</div>
+        <div data-only="interview">{% include "_field.html" with field=form.occupation %}</div>
+        <div data-only="interview">{% include "_field.html" with field=form.education %}</div>
+        <div data-only="interview">{% include "_field.html" with field=form.interviewer %}</div>
       </div>
       {% include "_field.html" with field=form.other %}
     </details>
@@ -71,8 +92,40 @@
 </div>
 {% endblock %}
 {% block scripts %}
+{{ type_info|json_script:"type-info" }}
 <script>
 (function () {
+  // recording type → how speakers will be named, and which details to ask for
+  var types = JSON.parse(document.getElementById("type-info").textContent),
+      preview = document.getElementById("speaker-preview"), count = document.getElementById("id_expected_speakers"),
+      bnDigits = function (n) { return String(n).replace(/[0-9]/g, function (d) { return "০১২৩৪৫৬৭৮৯"[d]; }); };
+  function current() { var r = document.querySelector('input[name="interview_type"]:checked'); return r ? r.value : "IDI"; }
+  function update() {
+    var t = types[current()], n = parseInt(count.value, 10) || 0, names = [];
+    if (t.lead) names.push(t.lead);
+    if (t.numbered) {
+      var k = n ? Math.max(1, n - (t.lead ? 1 : 0)) : 3;
+      names.push(t.numbered + " " + bnDigits(1));
+      if (k >= 2) names.push(t.numbered + " " + bnDigits(2));
+      if (k > 2) names.push("… " + t.numbered + " " + (n ? bnDigits(k) : "N"));
+    } else if (t.one) { names.push(t.one); }
+    preview.textContent = names.join(", ");
+    var session = t.group === "session";
+    document.getElementById("details-title").textContent = t.details;
+    document.querySelectorAll("#details-box [data-only]").forEach(function (el) {
+      var show = el.dataset.only === (session ? "session" : "interview");
+      el.hidden = !show;
+      el.querySelectorAll("input,select,textarea").forEach(function (i) { i.disabled = !show; });
+    });
+    document.querySelectorAll("#details-box [data-label-session]").forEach(function (el) {
+      var l = el.querySelector("label"); if (!l) return;
+      l.firstChild.nodeValue = (session ? el.dataset.labelSession : el.dataset.labelInterview) + " ";
+    });
+  }
+  document.querySelectorAll('input[name="interview_type"]').forEach(function (r) { r.addEventListener("change", update); });
+  count.addEventListener("input", update);
+  update();
+
   var input = document.getElementById("id_audio"), zone = document.getElementById("dropzone"),
       chosen = document.getElementById("file-chosen"), title = document.getElementById("id_title"),
       translate = document.getElementById("id_translate");

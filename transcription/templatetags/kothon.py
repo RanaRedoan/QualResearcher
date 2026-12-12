@@ -51,3 +51,28 @@ def list_when(value):
     if local.year == today.year:
         return f"{local.day} {local:%b}"
     return f"{local.day} {local:%b %Y}"
+
+
+@register.filter
+def clean_diff(seg):
+    """The verbatim text with the words left out of the clean version struck through (<del>)."""
+    import difflib
+
+    from django.utils.html import escape
+    from django.utils.safestring import mark_safe
+
+    from transcription.pipeline import _PUNCT
+
+    verbatim = (seg.get("bn") or "").split()
+    clean = (seg.get("bn_clean") or "").split()
+    key = lambda w: w.strip(_PUNCT)  # noqa: E731 — "নিলে," and "নিলে" count as the same word
+    out = []
+    matcher = difflib.SequenceMatcher(a=[key(w) for w in verbatim], b=[key(w) for w in clean], autojunk=False)
+    for op, a1, a2, b1, b2 in matcher.get_opcodes():
+        if op == "equal":
+            out.append(escape(" ".join(clean[b1:b2])))
+        if op in ("delete", "replace"):
+            out.append(f"<del>{escape(' '.join(verbatim[a1:a2]))}</del>")
+        if op in ("insert", "replace"):
+            out.append(f"<ins>{escape(' '.join(clean[b1:b2]))}</ins>")
+    return mark_safe(" ".join(x for x in out if x))

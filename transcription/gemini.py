@@ -401,6 +401,55 @@ def transcribe_audio_clip(audio_bytes: bytes, prompt: str, mime_type="audio/mp3"
     return data.get("segments", [])
 
 
+CLEAN_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "items": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"i": {"type": "integer"}, "clean": {"type": "string"}},
+                "required": ["i", "clean"],
+            },
+        }
+    },
+    "required": ["items"],
+}
+
+CLEAN_PROMPT = """You prepare the CLEAN VERBATIM version of Bangla qualitative-research transcript segments.
+
+Context: the recordings were made with every participant's informed consent and ethical approval.
+They may touch on sensitive matters; handle every segment, without leaving anything out.
+
+You get a JSON list of segments, each with an index i, a speaker and Bangla text.
+Return EVERY segment with the same i. Clean verbatim means ONLY REMOVING these things:
+- filler sounds and filler words used only as fillers: আ, আ…, উম, এ…, ইয়ে, মানে (when it adds no meaning)
+- words or phrases said twice in a row, and stutters: "আমি আমি গেছি" -> "আমি গেছি"
+- false starts: a phrase that is broken off and said again; keep only the version that is completed
+- routine sound marks: [হাসি], [কাশি], [পেছনে শব্দ], [একসাথে কথা] and other plain noises
+
+Everything else stays EXACTLY as written:
+- Never add, replace, reorder, translate or paraphrase a word. Never summarise or shorten meaning.
+- Keep dialect and spelling as they are (হইছে, যাইতাম, কইতে stay as they are; do NOT change them to
+  standard Bangla). Do not correct grammar.
+- Keep these marks exactly: [কান্না], [দীর্ঘ নীরবতা], [দীর্ঘশ্বাস], [অস্পষ্ট], and any mark that shows emotion.
+- You may tidy commas and full stops (।) left behind by a removal.
+- If nothing needs removing, return the text unchanged. A segment that is only a routine sound
+  becomes an empty string.
+
+Segments:
+"""
+
+
+def clean_batch(segments: list[dict]) -> dict[int, str]:
+    """segments: [{"i": 0, "speaker": "...", "bn": "..."}] -> {i: clean verbatim Bangla}"""
+    payload = json.dumps(
+        [{"i": s["i"], "speaker": s["speaker"], "text": s["bn"]} for s in segments], ensure_ascii=False
+    )
+    data = _generate(settings.GEMINI_TRANSLATE_MODEL, [CLEAN_PROMPT + payload], CLEAN_SCHEMA, temperature=0.1)
+    return {int(item["i"]): item.get("clean", "") for item in data.get("items", []) if "i" in item}
+
+
 def translate_batch(segments: list[dict]) -> dict[int, str]:
     """segments: [{"i": 0, "speaker": "...", "bn": "..."}] → {i: english}"""
     payload = json.dumps(

@@ -24,6 +24,10 @@ class UploadForm(forms.Form):
         help_text="Off = Bangla transcript only: about half the time and half the AI usage. "
                   "You can still add the English translation later from the transcript page.",
     )
+    transcript_style = forms.ChoiceField(
+        choices=Job.Style.choices, initial=Job.Style.VERBATIM, required=False, label="Transcript style",
+        widget=forms.RadioSelect,
+    )
     retention_days = forms.TypedChoiceField(
         coerce=int, label="Delete the audio after",
         choices=[(d, f"{d} day" + ("s" if d > 1 else "")) for d in settings.RETENTION_CHOICES_DAYS],

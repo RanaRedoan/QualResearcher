@@ -259,6 +259,9 @@ def _front_matter(doc, job, width_cm, partial_note=None):
     _ai_notice(doc, width_cm)
     _para(doc, job.title, size=14, bold=True, align=WD_ALIGN_PARAGRAPH.CENTER, after=4)
     subtitle = ("Bangla Transcript and English Translation" if job.has_english else "Bangla Transcript")
+    version = getattr(job, "export_version", "")
+    if version == "clean":
+        subtitle += " (clean verbatim)"
     if partial_note:
         subtitle = "Partial Bangla Transcript"
     _para(doc, f"{job.get_interview_type_display()}: {subtitle}", size=11, color=GREY,
@@ -273,6 +276,7 @@ def _front_matter(doc, job, width_cm, partial_note=None):
     rows = [("Interview type" if interview else "Recording type", job.get_interview_type_display()),
             ("Duration", job.duration_display),
             ("Speakers", "; ".join(speakers) or "-"),
+            *([("Transcript style", STYLE_NOTES[version])] if version in STYLE_NOTES else []),
             ("Audio file", job.original_filename)]
     demo = job.demographics or {}
     session_labels = {} if interview else {"interview_date": "Date", "location": "Place"}
@@ -330,10 +334,37 @@ def _page_break(doc):
 
 
 # ---------------------------------------------------------------- public API
-def build_docx(job, layout="clean", partial_note=None) -> io.BytesIO:
+STYLE_NOTES = {
+    "clean": "Clean verbatim: fillers, repetitions and routine sounds removed; words, dialect and meaning "
+             "unchanged. Verbatim version available.",
+    "verbatim": "Verbatim: every word as said, with fillers, repetitions and sounds. Clean version available.",
+}
+
+
+def _clean_copy(job):
+    """The same job in memory, with the clean verbatim text in place of the verbatim text."""
+    import copy
+
+    clone = copy.copy(job)
+    segs = []
+    for s in job.segments:
+        if s.get("gap"):
+            segs.append(s)
+        elif (s.get("bn_clean") or "").strip():
+            segs.append(dict(s, bn=s["bn_clean"]))
+        # a segment that was only a routine sound ([হাসি]) has no clean text and is left out
+    clone.segments = segs
+    return clone
+
+
+def build_docx(job, layout="clean", partial_note=None, version="") -> io.BytesIO:
     """layout: "clean" (no timestamps, speaker turns joined), "timestamps", or
     "table" (landscape, Bangla and English side by side; needs a translation).
-    partial_note: set for an unfinished job (job.segments then holds what is done so far)."""
+    partial_note: set for an unfinished job (job.segments then holds what is done so far).
+    version: "clean" for the clean verbatim text, "verbatim" to say so when a clean version exists too."""
+    if version == "clean":
+        job = _clean_copy(job)
+    job.export_version = version
     table_layout = layout == "table" and job.has_english
     doc = _new_document(landscape=table_layout)
     width = 29.7 - 5.08 if table_layout else 21 - 5.08

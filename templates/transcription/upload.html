@@ -35,6 +35,20 @@
     </div>
     <input type="checkbox" name="translate" id="id_translate" hidden {% if form.translate.value %}checked{% endif %}>
     <p class="small faint" style="margin:.5rem 0 0">You can add the English translation later from the transcript page.</p>
+    <div class="section-label" style="margin-top:1.1rem">Transcript style</div>
+    <div class="options">
+      <label class="option">
+        <input type="radio" name="transcript_style" value="verbatim" {% if form.transcript_style.value != "clean" %}checked{% endif %}>
+        <strong>Verbatim <span class="optional">· default</span></strong>
+        <span>Every word exactly as said, with fillers, repetitions and sounds.</span>
+      </label>
+      <label class="option">
+        <input type="radio" name="transcript_style" value="clean" {% if form.transcript_style.value == "clean" %}checked{% endif %}>
+        <strong>Clean verbatim</strong>
+        <span>Fillers, repetitions and routine sounds removed. Words, dialect and meaning stay the same.</span>
+      </label>
+    </div>
+    <p class="small faint" style="margin:.5rem 0 0">The verbatim version is always kept as well, so every line can be checked.</p>
     {% if form.gemini_key %}{% if form.gemini_key.field.choices|length > 1 %}
     <div class="form-grid" style="margin-top:.9rem">{% include "_field.html" with field=form.gemini_key %}</div>
     {% else %}<input type="hidden" name="gemini_key" value="{{ form.gemini_key.value|default:'' }}">{% endif %}{% endif %}

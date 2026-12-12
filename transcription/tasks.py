@@ -29,7 +29,8 @@ def _update(job, **fields):
 @shared_task(acks_late=True, max_retries=0, time_limit=60 * 60 * 6, soft_time_limit=60 * 60 * 6 - 60)
 def process_job(job_id):
     job = Job.objects.select_related("user").filter(pk=job_id).first()
-    if not job or job.status not in (Job.Status.QUEUED, Job.Status.PROCESSING, Job.Status.TRANSLATING):
+    if not job or job.status not in (Job.Status.QUEUED, Job.Status.PROCESSING, Job.Status.TRANSLATING,
+                                     Job.Status.CLEANING):
         return
     if not job.has_audio:
         _update(job, status=Job.Status.FAILED, error="The audio file is no longer available.")
@@ -122,6 +123,32 @@ def translate_job(job_id):
     _desktop_event(job, "translated")
 
 
+@shared_task(acks_late=True, max_retries=0, time_limit=60 * 60 * 2)
+def clean_job(job_id):
+    """Make the clean verbatim version of a finished transcript (the verbatim text is kept)."""
+    job = Job.objects.filter(pk=job_id).first()
+    if not job or not job.segments:
+        return
+    _update(job, status=Job.Status.CLEANING, progress=80, progress_note="Making the clean version", error="")
+    try:
+        with gemini.use_key(job.gemini_key_id):
+            segments = pipeline.clean_segments(
+                job.segments,
+                on_progress=lambda d, t: _update(job, progress=80 + int(19 * d / t),
+                                                 progress_note=f"Making the clean version ({d}/{t})"),
+            )
+    except Exception as exc:
+        log.exception("Clean version for job %s failed", job.pk)
+        job.refresh_from_db()
+        for s in job.segments:
+            s.pop("bn_clean", None)
+        _update(job, segments=job.segments, status=Job.Status.DONE, progress=100, progress_note="Ready",
+                error=f"The clean version could not be made: {str(exc)[:500]}")
+        return
+    _update(job, segments=segments, style=Job.Style.CLEAN, status=Job.Status.DONE, progress=100, progress_note="Ready")
+    _desktop_event(job, "cleaned")
+
+
 def _find_gap(job, start):
     for i, seg in enumerate(job.segments or []):
         if seg.get("gap") and abs(seg["start"] - start) < 0.05:
@@ -162,6 +189,8 @@ def retry_gap(job_id, start):
         piece = audio.Chunk(path=clip, offset=begin, duration=end - begin)
         with gemini.use_key(job.gemini_key_id):
             new = pipeline.transcribe_chunk(job, piece, 1, 1, job.segments[:idx])
+            if job.has_clean and any(not s.get("gap") for s in new):
+                pipeline.clean_segments(new)
             if job.has_english and any(not s.get("gap") for s in new):
                 pipeline.translate_segments(new)
         job.refresh_from_db()

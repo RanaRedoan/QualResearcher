@@ -13,6 +13,7 @@ class Job(models.Model):
         QUEUED = "queued", "Queued"
         PROCESSING = "processing", "Transcribing"
         TRANSLATING = "translating", "Translating"
+        CLEANING = "cleaning", "Making clean version"
         DONE = "done", "Ready"
         FAILED = "failed", "Failed"
 
@@ -46,6 +47,13 @@ class Job(models.Model):
     billed_minutes = models.PositiveIntegerField(default=0)
 
     translate = models.BooleanField("English translation", default=False)
+
+    class Style(models.TextChoices):
+        VERBATIM = "verbatim", "Verbatim"
+        CLEAN = "clean", "Clean verbatim"
+
+    # verbatim = every word as said; clean = a second, cleaned version is made from it (segment "bn_clean")
+    style = models.CharField(max_length=10, choices=Style.choices, default=Style.VERBATIM)
     auto_retries = models.PositiveSmallIntegerField(default=0)
     consent_confirmed = models.BooleanField(default=False)
     retention_days = models.PositiveSmallIntegerField(default=1)
@@ -142,6 +150,8 @@ class Job(models.Model):
         if self.status == self.Status.QUEUED:
             return "wait", "Waiting"
         verb = "Translating" if self.status == self.Status.TRANSLATING else "Transcribing"
+        if self.status == self.Status.CLEANING or self.progress_note.startswith("Making the clean"):
+            verb = "Cleaning"
         return "run", f"{verb} {self.progress}%"
 
     @property
@@ -186,6 +196,11 @@ class Job(models.Model):
     def has_english(self):
         spoken = [s for s in self.segments if not s.get("gap") and not s.get("manual")]
         return bool(spoken) and all(s.get("en") for s in spoken)
+
+    @property
+    def has_clean(self):
+        spoken = [s for s in self.segments if not s.get("gap")]
+        return bool(spoken) and all("bn_clean" in s for s in spoken)
 
     @property
     def uncertain_count(self):

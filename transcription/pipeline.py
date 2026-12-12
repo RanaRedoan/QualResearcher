@@ -165,16 +165,82 @@ def _translate_batch_safely(batch):
 
 
 def translate_segments(segments, on_progress=None):
+    """English for every segment; made from the clean version where there is one."""
     size = max(1, settings.TRANSLATE_BATCH_SIZE)
-    todo = [i for i, s in enumerate(segments) if not s.get("gap") and s.get("bn")]
+    source = lambda s: s.get("bn_clean") or s.get("bn") or ""  # noqa: E731
+    todo = [i for i, s in enumerate(segments) if not s.get("gap") and source(s)]
     for n in range(0, len(todo), size):
-        batch = [{"i": i, "speaker": segments[i]["speaker"], "bn": segments[i]["bn"]} for i in todo[n:n + size]]
+        batch = [{"i": i, "speaker": segments[i]["speaker"], "bn": source(segments[i])} for i in todo[n:n + size]]
         english = _translate_batch_safely(batch)
         missing = [b["i"] for b in batch if not english.get(b["i"])]
         if missing:  # retry the missing ones once, one small batch
             english.update(_translate_batch_safely([b for b in batch if b["i"] in missing]))
         for b in batch:
             segments[b["i"]]["en"] = english.get(b["i"], "") or "[translation missing — please check]"
+        if on_progress:
+            on_progress(min(n + size, len(todo)), len(todo))
+    return segments
+
+
+# ---------------------------------------------------------------- clean verbatim
+# Marks that must survive cleaning: they matter for analysis, or show what could not be heard.
+KEEP_MARKS = ("[কান্না]", "[দীর্ঘ নীরবতা]", "[দীর্ঘশ্বাস]", "[অস্পষ্ট]")
+_PUNCT = "।,.?!…:;—–-\"'“”‘’()"
+
+
+def _words(text):
+    return [w for w in (t.strip(_PUNCT) for t in (text or "").split()) if w]
+
+
+def _is_subsequence(short, long):
+    it = iter(long)
+    return all(w in it for w in short)
+
+
+def accept_clean(verbatim, clean):
+    """True when `clean` only REMOVES words from `verbatim`: no new or reordered words, the marks in
+    KEEP_MARKS all still there, and (for longer segments) at least half the words kept."""
+    v, c = _words(verbatim), _words(clean)
+    if not _is_subsequence(c, v):
+        return False
+    if any(verbatim.count(m) != clean.count(m) for m in KEEP_MARKS):
+        return False
+    if len(v) >= 8 and len(c) < len(v) / 2:
+        return False
+    return True
+
+
+def _clean_batch_safely(batch):
+    try:
+        return gemini.clean_batch(batch)
+    except gemini.ContentRefused:
+        if len(batch) == 1:
+            return {}
+        out = {}
+        for item in batch:
+            out.update(_clean_batch_safely([item]))
+        return out
+
+
+def clean_segments(segments, on_progress=None):
+    """Add "bn_clean" (clean verbatim) to every segment. The verbatim "bn" is never changed; a
+    segment whose cleaned text fails accept_clean() keeps its verbatim text as the clean text."""
+    size = max(1, settings.TRANSLATE_BATCH_SIZE)
+    todo = []
+    for i, s in enumerate(segments):
+        if s.get("gap"):
+            continue
+        if s.get("manual") or not (s.get("bn") or "").strip():
+            s["bn_clean"] = s.get("bn", "")
+        else:
+            todo.append(i)
+    for n in range(0, len(todo), size):
+        batch = [{"i": i, "speaker": segments[i]["speaker"], "bn": segments[i]["bn"]} for i in todo[n:n + size]]
+        cleaned = _clean_batch_safely(batch)
+        for b in batch:
+            text = (cleaned.get(b["i"]) or "").strip()
+            verbatim = segments[b["i"]]["bn"]
+            segments[b["i"]]["bn_clean"] = text if b["i"] in cleaned and accept_clean(verbatim, text) else verbatim
         if on_progress:
             on_progress(min(n + size, len(todo)), len(todo))
     return segments
@@ -202,7 +268,8 @@ def run(job, on_progress=lambda pct, note: None):
     done = saved.get("chunks", {})
     ends = saved.get("ends", {})
     total = job.duration_seconds or 1
-    span = 73 if job.translate else 93  # share of the progress bar used by transcription
+    clean = job.style == "clean"
+    span = 93 - (20 if job.translate else 0) - (8 if clean else 0)  # share of the bar used by transcription
 
     def save_partial():
         job.partial = {"chunk_seconds": cut, "chunks": done, "ends": ends}
@@ -244,6 +311,11 @@ def run(job, on_progress=lambda pct, note: None):
         if all(s.get("gap") for s in segments):
             raise gemini.GeminiError("Gemini would not transcribe any part of this recording. "
                                      "It needs to be transcribed by hand.")
+        if clean:
+            first = 5 + span
+            on_progress(first, "Making the clean version")
+            clean_segments(segments, on_progress=lambda d, t: on_progress(first + int(8 * d / t),
+                                                                          f"Making the clean version ({d}/{t})"))
         if job.translate:
             on_progress(78, "Translating to English")
             translate_segments(

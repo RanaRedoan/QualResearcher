@@ -26,7 +26,7 @@ def notify(kind, title, body="", url="", key=None):
 
 
 def job_event(job, event):
-    """event: "done", "translated" or "failed"."""
+    """event: "done", "translated", "cleaned" or "failed"."""
     if not settings.DESKTOP:
         return
     stamp = (job.finished_at or job.created_at).isoformat(timespec="seconds")
@@ -45,6 +45,10 @@ def job_event(job, event):
         notify("done", f"English translation of “{job.title}” is ready",
                "Check the translation too, especially local terms and names.",
                job.get_absolute_url(), f"translated:{job.pk}:{stamp}")
+    elif event == "cleaned":
+        notify("done", f"Clean version of “{job.title}” is ready",
+               "Use “Show what was removed” on the transcript page to check what was taken out.",
+               job.get_absolute_url(), f"cleaned:{job.pk}:{stamp}")
     elif event == "failed":
         notify("failed", f"“{job.title}” stopped",
                f"Reached {job.covered_display} of {job.duration_display}. Open it to continue from where it stopped "
@@ -63,7 +67,7 @@ def on_app_start():
            f"If something goes wrong or looks odd, email {settings.DEVELOPER_EMAIL}.",
            key="welcome-beta")
     # jobs that were running when the app was closed
-    unfinished = Job.objects.filter(status__in=["queued", "processing", "translating"]).defer("segments", "live_segments")
+    unfinished = Job.objects.filter(status__in=["queued", "processing", "translating", "cleaning"]).defer("segments", "live_segments")
     for job in unfinished:
         notify("failed", f"“{job.title}” was stopped when the app closed",
                f"Reached {job.covered_display} of {job.duration_display}. Open it and press Continue to finish it.",

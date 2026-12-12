@@ -11,10 +11,17 @@
     </div>
     {% if job.status == "done" %}
     <div class="downloads">
-      {% if DESKTOP %}{% include "transcription/_export.html" with kind="docx" label="Save as Word…" cls="" title="Choose where to save, then it opens in Word" save_name=export_names.docx %}
+      <span class="export-set" data-version="verbatim"{% if job.has_clean and default_version == "clean" %} hidden{% endif %}>
+      {% if DESKTOP %}{% include "transcription/_export.html" with kind="docx" label=word_label cls="" title="Choose where to save, then it opens in Word" save_name=export_names.docx %}
       {% else %}{% include "transcription/_export.html" with kind="docx" label="Word" cls="" %}{% endif %}
       {% include "transcription/_export.html" with kind="docx-ts" label="With timestamps…" cls="secondary" save_name=export_names.docx_ts %}
       {% if job.has_english %}{% include "transcription/_export.html" with kind="docx-table" label="Side by side…" cls="secondary" save_name=export_names.docx_table %}{% endif %}
+      </span>
+      {% if job.has_clean %}<span class="export-set" data-version="clean"{% if default_version != "clean" %} hidden{% endif %}>
+      {% include "transcription/_export.html" with kind="docx-clean" label="Save as Word (Clean)…" cls="" title="Choose where to save, then it opens in Word" save_name=export_names.docx_clean %}
+      {% include "transcription/_export.html" with kind="docx-ts-clean" label="With timestamps…" cls="secondary" save_name=export_names.docx_ts_clean %}
+      {% if job.has_english %}{% include "transcription/_export.html" with kind="docx-table-clean" label="Side by side…" cls="secondary" save_name=export_names.docx_table_clean %}{% endif %}
+      </span>{% endif %}
     </div>
     {% endif %}
   </div>
@@ -111,6 +118,18 @@
     <section class="panel" id="done-panel">
       <div class="panel-head">
         <h2>Transcript <span class="sub">{{ job.segments|length }} turn{{ job.segments|length|pluralize }} · {{ job.duration_display }}</span></h2>
+        <div class="head-ctl">
+        {% if job.has_clean %}
+          <label class="diff-toggle" id="diff-wrap"{% if default_version != "clean" %} hidden{% endif %}><input type="checkbox" id="show-removed"> Show what was removed</label>
+          <div class="tabs" id="version-tabs" aria-label="Transcript style">
+            <button type="button" data-version="verbatim"{% if default_version == "verbatim" %} class="on"{% endif %}>Verbatim</button>
+            <button type="button" data-version="clean"{% if default_version == "clean" %} class="on"{% endif %}>Clean</button>
+          </div>
+        {% else %}
+          <form method="post" action="{% url 'job_clean' job.public_id %}" style="margin:0" title="Fillers, repetitions and routine sounds removed; words, dialect and meaning kept. The verbatim text stays.">{% csrf_token %}
+            <button class="btn secondary sm" type="submit">+ Make clean version</button>
+          </form>
+        {% endif %}
         {% if job.has_english %}
           <div class="tabs" id="tabs">
             <button type="button" class="on" data-view="view-both">Both</button>
@@ -122,14 +141,18 @@
             <button class="btn secondary sm" type="submit">+ Add English translation</button>
           </form>
         {% endif %}
+        </div>
       </div>
       <div class="scrollbox tall" tabindex="0" aria-label="Transcript">
-        <div class="transcript view-both" id="transcript">
+        <div class="transcript view-both{% if job.has_clean %} ver-{{ default_version }}{% endif %}" id="transcript">
           {% for seg in job.segments %}
           {% if seg.gap %}{% include "transcription/_gap.html" with actions=True %}{% else %}
           <div class="turn{% if seg.speaker == 'Interviewer' or seg.speaker == 'Moderator' %} q{% endif %}{% if seg.uncertain %} uncertain{% endif %}{% if seg.manual %} manual{% endif %}">
             <div class="who"><span class="role">{{ seg.speaker|bn_label }}</span> <span class="t">{{ seg.start|hms }}{% if seg.manual %} · typed{% endif %}</span></div>
-            <div class="text">{{ seg.bn }}</div>
+            {% if job.has_clean %}<div class="text v-verbatim">{{ seg.bn }}</div>
+            <div class="text v-clean{% if not seg.bn_clean %} empty{% endif %}">{{ seg.bn_clean }}</div>
+            <div class="text v-diff">{{ seg|clean_diff }}</div>
+            {% else %}<div class="text">{{ seg.bn }}</div>{% endif %}
             {% if seg.en %}<div class="en">{{ seg.en }}</div>{% endif %}
           </div>
           {% endif %}{% endfor %}
@@ -154,15 +177,36 @@
 {% endblock %}
 {% block scripts %}
 {% if job.status == "done" %}{% for g in job.gaps %}{% if g.retrying and forloop.first %}<script>setTimeout(function () { location.reload(); }, 6000);</script>{% endif %}{% endfor %}{% endif %}
-{% if job.status == "done" and job.has_english %}
+{% if job.status == "done" %}
 <script>
-document.querySelectorAll("#tabs button").forEach(function (b) {
-  b.addEventListener("click", function () {
-    document.querySelectorAll("#tabs button").forEach(function (x) { x.classList.remove("on"); });
-    b.classList.add("on");
-    document.getElementById("transcript").className = "transcript " + b.dataset.view;
+(function () {
+  var box = document.getElementById("transcript");
+  if (!box) return;
+  var view = "view-both", version = "{{ default_version }}", removed = document.getElementById("show-removed");
+  function apply() {
+    var cls = "transcript " + view;
+    if ({{ job.has_clean|yesno:"true,false" }}) cls += " ver-" + (version === "clean" && removed && removed.checked ? "diff" : version);
+    box.className = cls;
+    document.querySelectorAll(".export-set").forEach(function (el) {
+      el.hidden = {{ job.has_clean|yesno:"true,false" }} && el.dataset.version !== version;
+    });
+    var wrap = document.getElementById("diff-wrap"); if (wrap) wrap.hidden = version !== "clean";
+  }
+  document.querySelectorAll("#tabs button").forEach(function (b) {
+    b.addEventListener("click", function () {
+      document.querySelectorAll("#tabs button").forEach(function (x) { x.classList.remove("on"); });
+      b.classList.add("on"); view = b.dataset.view; apply();
+    });
   });
-});
+  document.querySelectorAll("#version-tabs button").forEach(function (b) {
+    b.addEventListener("click", function () {
+      document.querySelectorAll("#version-tabs button").forEach(function (x) { x.classList.remove("on"); });
+      b.classList.add("on"); version = b.dataset.version; apply();
+    });
+  });
+  if (removed) removed.addEventListener("change", apply);
+  apply();
+})();
 </script>
 {% endif %}
 {% if job.status != "done" %}

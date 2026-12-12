@@ -55,9 +55,9 @@ def fake_gemini(monkeypatch):
 @pytest.fixture
 def sync_runner(monkeypatch):
     from transcription import runner
-    from transcription.tasks import process_job, translate_job
+    from transcription.tasks import clean_job, process_job, translate_job
 
     def run_now(job_id, kind="transcribe", delay=0):
-        (translate_job if kind == "translate" else process_job)(job_id)
+        {"translate": translate_job, "clean": clean_job}.get(kind, process_job)(job_id)
 
     monkeypatch.setattr(runner, "enqueue", run_now)

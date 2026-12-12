@@ -640,3 +640,18 @@ table.data td.num, table.data th.num { text-align: right; font-variant-numeric: 
 .speakers-row { display: grid; grid-template-columns: 210px 1fr; gap: 1rem; align-items: start; }
 .speaker-preview { background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: .45rem .7rem; font-family: var(--bn); font-size: .9rem; min-height: 2.3rem; }
 @media (max-width: 700px) { .speakers-row { grid-template-columns: 1fr; } }
+
+/* Verbatim / Clean verbatim */
+.head-ctl { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
+.export-set { display: contents; }
+.diff-toggle { display: inline-flex; align-items: center; gap: .35rem; font-size: .76rem; color: var(--ink-2); cursor: pointer; }
+.diff-toggle input { accent-color: var(--accent); }
+.transcript.ver-verbatim .v-clean, .transcript.ver-verbatim .v-diff,
+.transcript.ver-clean .v-verbatim, .transcript.ver-clean .v-diff,
+.transcript.ver-diff .v-verbatim, .transcript.ver-diff .v-clean { display: none; }
+.transcript.ver-clean .turn:has(.v-clean.empty):not(:has(.en)) { display: none; }
+.v-diff del { color: #a65a5a; text-decoration: line-through; text-decoration-color: rgba(163, 35, 35, .55); }
+.v-diff ins { text-decoration: none; background: var(--accent-soft); }
+.pill.cleaning { color: var(--accent); }
+.pill.cleaning::before { animation: pulse 1.6s infinite; }
+.style-options { margin-top: .9rem; }

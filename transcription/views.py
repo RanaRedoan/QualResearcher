@@ -107,6 +107,7 @@ def upload(request):
                     billed_minutes=Job.minutes_for(duration),
                     consent_confirmed=True,
                     translate=cd.get("translate", False),
+                    style=cd.get("transcript_style") or Job.Style.VERBATIM,
                     retention_days=cd["retention_days"],
                     gemini_key_id=cd.get("gemini_key") or "",
                     audio_delete_after=timezone.now() + timezone.timedelta(days=cd["retention_days"]),
@@ -158,7 +159,9 @@ def job_detail(request, public_id):
     spoken = list(dict.fromkeys(s["speaker"] for s in (job.segments or []) if not s.get("gap")))
     from .recording_types import default_speakers
 
-    ctx = {"job": job, "speaker_choices": spoken + [x for x in default_speakers(job.interview_type) if x not in spoken]}
+    ctx = {"job": job, "speaker_choices": spoken + [x for x in default_speakers(job.interview_type) if x not in spoken],
+           "default_version": "clean" if job.style == Job.Style.CLEAN else "verbatim",
+           "word_label": "Save as Word (Verbatim)…" if job.has_clean else "Save as Word…"}
     if settings.DESKTOP:
         from desktop import store
 
@@ -166,7 +169,8 @@ def job_detail(request, public_id):
         ctx["job_key_name"] = store.key_name(job.gemini_key_id)
         ctx["job_key_id"] = (store.get_key(job.gemini_key_id) or {}).get("id", "")
         ctx["export_names"] = {k.replace("-", "_"): export_filename(job, k)
-                               for k in ("docx", "docx-ts", "docx-table", "partial")}
+                               for k in ("docx", "docx-ts", "docx-table", "partial",
+                                         "docx-clean", "docx-ts-clean", "docx-table-clean")}
     return render(request, "transcription/job_detail.html", ctx)
 
 
@@ -193,6 +197,14 @@ def resume_job(request, public_id):
     """Restart a job that stopped (PC restart) or failed, using the audio still on disk."""
     job = _get_job(request, public_id)
     if not (job.status == Job.Status.FAILED or _is_stalled(job)):
+        return redirect(job)
+    if job.segments and job.status in (Job.Status.TRANSLATING, Job.Status.CLEANING):
+        # the transcript itself is finished: only the step that was cut off runs again
+        kind = "translate" if job.status == Job.Status.TRANSLATING else "clean"
+        job.progress_note = "Waiting to continue"
+        job.save(update_fields=["progress_note"])
+        runner.enqueue(job.pk, kind=kind)
+        messages.success(request, "Continuing.")
         return redirect(job)
     if not job.has_audio:
         messages.error(request, "The audio for this job has already been deleted. Please upload it again.")
@@ -230,8 +242,18 @@ DOCX_KINDS = {"docx": ("clean", ""), "docx-ts": ("timestamps", "-timestamps"),
               "docx-table": ("table", "-side-by-side")}
 
 
+def _split_kind(kind):
+    """"docx-ts-clean" -> ("docx-ts", True): the clean verbatim version of that layout."""
+    if kind.endswith("-clean"):
+        return kind[:-len("-clean")], True
+    return kind, False
+
+
 def export_filename(job, kind):
     base = slugify(job.title, allow_unicode=True)[:80] or f"transcript-{job.pk}"
+    kind, clean = _split_kind(kind)
+    if clean:
+        base += "-clean"
     if kind == "partial":
         return f"{base}-partial-{job.covered_display.replace(':', '-')}.docx"
     suffix = DOCX_KINDS.get(kind, ("", ""))[1]
@@ -252,12 +274,14 @@ def export_file(job, kind):
                 f"The rest has not been transcribed yet.")
         job.segments = [dict(s, en="") for s in segs]  # in memory only, not saved
         return report.build_docx(job, "clean", partial_note=note), filename
-    if job.status != Job.Status.DONE or kind not in DOCX_KINDS:
+    kind, clean = _split_kind(kind)
+    if job.status != Job.Status.DONE or kind not in DOCX_KINDS or (clean and not job.has_clean):
         return None
     layout = DOCX_KINDS[kind][0]
     if layout == "table" and not job.has_english:
         layout = "clean"
-    return report.build_docx(job, layout), filename
+    version = "clean" if clean else ("verbatim" if job.has_clean else "")
+    return report.build_docx(job, layout, version=version), filename
 
 
 @login_required
@@ -288,6 +312,20 @@ def translate_job(request, public_id):
     job.save(update_fields=["status", "progress", "progress_note", "error"])
     runner.enqueue(job.pk, kind="translate")
     messages.success(request, "Translating to English — this page will update by itself.")
+    return redirect(job)
+
+
+@login_required
+@require_POST
+def clean_job(request, public_id):
+    """Make the clean verbatim version of a finished transcript; the verbatim text stays."""
+    job = _get_job(request, public_id)
+    if job.status != Job.Status.DONE or job.has_clean:
+        return redirect(job)
+    job.status, job.progress, job.progress_note, job.error = Job.Status.CLEANING, 80, "Waiting to make the clean version", ""
+    job.save(update_fields=["status", "progress", "progress_note", "error"])
+    runner.enqueue(job.pk, kind="clean")
+    messages.success(request, "Making the clean version. This page will update by itself.")
     return redirect(job)
 
 
@@ -346,6 +384,8 @@ def gap_fill(request, public_id, start):
     en = "[typed by hand — add the English translation]" if job.has_english else ""
     job.segments[idx] = {"start": gap["start"], "speaker": speaker, "bn": text[:20000], "en": en,
                          "uncertain": False, "manual": True}
+    if job.has_clean or job.style == Job.Style.CLEAN:
+        job.segments[idx]["bn_clean"] = text[:20000]
     job.save(update_fields=["segments"])
     messages.success(request, "Saved. It is now part of the transcript and the Word file.")
     return redirect(job)

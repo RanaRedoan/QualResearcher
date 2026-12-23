@@ -1,3 +1,4 @@
+import io
 import subprocess
 import uuid
 from functools import wraps
@@ -152,6 +153,32 @@ def _get_job(request, public_id):
     return get_object_or_404(Job, public_id=public_id, user=request.user)
 
 
+def export_sets(job, default_version):
+    """The export buttons on the job page: one set for the verbatim text and, when made, one for the
+    clean version. The first three are buttons; the rest sit in the "More formats" menu."""
+    sets = []
+    versions = ["verbatim"] + (["clean"] if job.has_clean else [])
+    for version in versions:
+        end = "-clean" if version == "clean" else ""
+        main = "Save as Word (Clean)…" if version == "clean" else (
+            "Save as Word (Verbatim)…" if job.has_clean else "Save as Word…")
+        items = [("docx", main, False, "Choose where to save, then it opens in Word"),
+                 ("docx-ts", "With timestamps…", False, "")]
+        if job.has_english:
+            items.append(("docx-table", "Side by side…", False, "Bangla and English in two columns"))
+        items += [("docx-code", "For analysis (Word)…", True, "Numbered turns and a column for codes and notes"),
+                  ("xlsx", "Excel…", True, "One row per turn: time, speaker, Bangla, English"),
+                  ("txt", "NVivo / ATLAS.ti text…", True, "Each turn starts with the speaker's name, for auto-coding"),
+                  ("srt", "Subtitles (.srt)…", True, "Bangla subtitles for a video")]
+        if job.has_english:
+            items.append(("srt-en", "English subtitles (.srt)…", True, "English subtitles for a video"))
+        sets.append({"version": version, "hidden": job.has_clean and version != default_version,
+                     "items": [{"kind": k + end, "label": label, "menu": menu, "title": title,
+                                "save_name": export_filename(job, k + end), "save_kind": save_kind(k)}
+                               for k, label, menu, title in items]})
+    return sets
+
+
 @login_required
 def job_detail(request, public_id):
     job = _get_job(request, public_id)
@@ -162,15 +189,21 @@ def job_detail(request, public_id):
     ctx = {"job": job, "speaker_choices": spoken + [x for x in default_speakers(job.interview_type) if x not in spoken],
            "default_version": "clean" if job.style == Job.Style.CLEAN else "verbatim",
            "word_label": "Save as Word (Verbatim)…" if job.has_clean else "Save as Word…"}
+    if job.status == Job.Status.DONE:
+        ctx["export_sets"] = export_sets(job, ctx["default_version"])
+        from .exports import speaker_stats
+
+        ctx["speaker_stats"] = speaker_stats(job.segments)
+        ctx["spoken"] = spoken
+        ctx["lead_names"] = {s["speaker"] for s in job.segments if not s.get("gap") and report.is_lead(s)}
+        ctx["summary"] = dict(job.summary or {}, state=summary_state(job))
     if settings.DESKTOP:
         from desktop import store
 
         ctx["gemini_keys"] = store.keys()
         ctx["job_key_name"] = store.key_name(job.gemini_key_id)
         ctx["job_key_id"] = (store.get_key(job.gemini_key_id) or {}).get("id", "")
-        ctx["export_names"] = {k.replace("-", "_"): export_filename(job, k)
-                               for k in ("docx", "docx-ts", "docx-table", "partial",
-                                         "docx-clean", "docx-ts-clean", "docx-table-clean")}
+        ctx["export_names"] = {"partial": export_filename(job, "partial")}
     return render(request, "transcription/job_detail.html", ctx)
 
 
@@ -185,7 +218,7 @@ def job_status(request, public_id):
         "covered": job.covered_display, "total": job.duration_display,
         "count": len(segs), "chars": sum(len(s["bn"]) for s in segs),
         "turns": [{"who": bangla_label(s["speaker"]), "t": format_timestamp(s["start"]), "text": s["bn"],
-                   "q": s["speaker"] in ("Interviewer", "Moderator"), "u": bool(s.get("uncertain")),
+                   "q": report.is_lead(s), "u": bool(s.get("uncertain")),
                    "gap": bool(s.get("gap")), "t2": format_timestamp(s.get("end", s["start"]))}
                   for s in segs],
     })
@@ -231,15 +264,25 @@ def resume_job(request, public_id):
     return redirect(job)
 
 
+CONTENT_TYPES = {
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".txt": "text/plain; charset=utf-8",
+    ".srt": "application/x-subrip; charset=utf-8",
+}
+
+
 def _docx_response(buf, filename):
-    return FileResponse(
-        buf, as_attachment=True, filename=filename,
-        content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    )
+    ext = Path(filename).suffix.lower()
+    return FileResponse(buf, as_attachment=True, filename=filename,
+                        content_type=CONTENT_TYPES.get(ext, "application/octet-stream"))
 
 
+# kind -> (layout, file name ending). "-clean" after any kind gives the clean verbatim version.
 DOCX_KINDS = {"docx": ("clean", ""), "docx-ts": ("timestamps", "-timestamps"),
-              "docx-table": ("table", "-side-by-side")}
+              "docx-table": ("table", "-side-by-side"), "docx-code": ("code", "-for-analysis")}
+OTHER_KINDS = {"xlsx": ".xlsx", "txt": "-nvivo.txt", "srt": ".srt", "srt-en": "-english.srt"}
+SAVE_KINDS = {"xlsx": "xlsx", "txt": "txt", "srt": "srt", "srt-en": "srt"}  # what the Save box filters on
 
 
 def _split_kind(kind):
@@ -249,6 +292,10 @@ def _split_kind(kind):
     return kind, False
 
 
+def save_kind(kind):
+    return SAVE_KINDS.get(_split_kind(kind)[0], "docx")
+
+
 def export_filename(job, kind):
     base = slugify(job.title, allow_unicode=True)[:80] or f"transcript-{job.pk}"
     kind, clean = _split_kind(kind)
@@ -256,6 +303,8 @@ def export_filename(job, kind):
         base += "-clean"
     if kind == "partial":
         return f"{base}-partial-{job.covered_display.replace(':', '-')}.docx"
+    if kind in OTHER_KINDS:
+        return base + OTHER_KINDS[kind]
     suffix = DOCX_KINDS.get(kind, ("", ""))[1]
     if kind == "docx-table" and not job.has_english:
         suffix = ""
@@ -263,7 +312,7 @@ def export_filename(job, kind):
 
 
 def export_file(job, kind):
-    """(BytesIO, filename) for a Word export of `job`, or None if that kind is not available yet."""
+    """(BytesIO, filename) for an export of `job`, or None if that kind is not available yet."""
     filename = export_filename(job, kind)
     if kind == "partial":
         # whatever is transcribed so far — so a stopped job is still useful
@@ -275,7 +324,18 @@ def export_file(job, kind):
         job.segments = [dict(s, en="") for s in segs]  # in memory only, not saved
         return report.build_docx(job, "clean", partial_note=note), filename
     kind, clean = _split_kind(kind)
-    if job.status != Job.Status.DONE or kind not in DOCX_KINDS or (clean and not job.has_clean):
+    if job.status != Job.Status.DONE or (clean and not job.has_clean):
+        return None
+    if kind in OTHER_KINDS:
+        from . import exports
+
+        if kind == "srt-en" and not job.has_english:
+            return None
+        source = report.clean_copy(job) if clean else job
+        data = {"xlsx": exports.build_xlsx, "txt": exports.build_qda_text, "srt": exports.build_srt,
+                "srt-en": lambda j: exports.build_srt(j, "en")}[kind](source)
+        return io.BytesIO(data), filename
+    if kind not in DOCX_KINDS:
         return None
     layout = DOCX_KINDS[kind][0]
     if layout == "table" and not job.has_english:
@@ -402,3 +462,134 @@ def delete_job(request, public_id):
     job.delete()
     messages.success(request, f"Deleted '{title}' — audio and transcript are permanently removed.")
     return redirect("dashboard")
+
+
+# ---------------------------------------------------------------- editing tools on a finished transcript
+@login_required
+@require_POST
+def rename_speakers(request, public_id):
+    """Give speakers other names (a pseudonym, a code like R1) everywhere in the transcript and exports.
+    The original label is kept as the segment's "role" so the interviewer is still recognised."""
+    job = _get_job(request, public_id)
+    if job.status != Job.Status.DONE:
+        return redirect(job)
+    spoken = list(dict.fromkeys(s["speaker"] for s in job.segments if not s.get("gap")))
+    changes = {}
+    for n, old in enumerate(spoken):
+        new = " ".join(request.POST.get(f"name_{n}", "").split())[:60]
+        if new and new != old and request.POST.get(f"old_{n}") == old:
+            changes[old] = new
+    for s in job.segments:
+        if not s.get("gap") and s["speaker"] in changes:
+            s.setdefault("role", s["speaker"])
+            s["speaker"] = changes[s["speaker"]]
+    if changes:
+        job.save(update_fields=["segments"])
+        messages.success(request, "Speakers renamed: " + ", ".join(f"{a} → {b}" for a, b in changes.items()) + ".")
+    return redirect(job)
+
+
+@login_required
+@require_POST
+def replace_text(request, public_id):
+    """Fix a word or name everywhere: in the Bangla (verbatim and clean) and the English text."""
+    job = _get_job(request, public_id)
+    if job.status != Job.Status.DONE:
+        return redirect(job)
+    find = request.POST.get("find", "").strip()
+    repl = request.POST.get("replace", "").strip()
+    if not find or find == repl:
+        messages.error(request, "Type the word to change and what it should become.")
+        return redirect(job)
+    count = 0
+    for s in job.segments:
+        if s.get("gap"):
+            continue
+        for key in ("bn", "bn_clean", "en"):
+            if s.get(key) and find in s[key]:
+                count += s[key].count(find) if key != "bn_clean" else 0
+                s[key] = s[key].replace(find, repl)
+    if count:
+        job.save(update_fields=["segments"])
+        messages.success(request, f"Changed “{find}” to “{repl}” in {count} place{'s' if count != 1 else ''}.")
+    else:
+        messages.error(request, f"“{find}” is not in this transcript.")
+    return redirect(job)
+
+
+SUMMARY_STALE_MINUTES = 15
+
+
+def summary_state(job):
+    """done, running, failed or "" (none yet). A run that never finished (app closed) counts as failed."""
+    s = job.summary or {}
+    state = s.get("state", "")
+    if state == "running":
+        from datetime import datetime
+
+        try:
+            started = datetime.fromisoformat(s.get("started", ""))
+        except ValueError:
+            started = None
+        if not started or (timezone.now() - started).total_seconds() > SUMMARY_STALE_MINUTES * 60:
+            return "failed"
+    return state
+
+
+@login_required
+@require_POST
+def summarize(request, public_id):
+    job = _get_job(request, public_id)
+    if job.status != Job.Status.DONE or summary_state(job) == "running":
+        return redirect(job)
+    lang = "en" if request.POST.get("lang") == "en" else "bn"
+    job.summary = {"state": "running", "lang": lang, "started": timezone.now().isoformat(timespec="seconds")}
+    job.save(update_fields=["summary"])
+    runner.run_aside(job.pk, "summary")
+    return redirect(job.get_absolute_url() + "#summary")
+
+
+def _snippet(text, q, width=90):
+    """A piece of text around the first match, HTML-escaped, every match wrapped in <mark>."""
+    from django.utils.html import escape
+
+    low, ql = text.lower(), q.lower()
+    i = low.find(ql)
+    a = max(0, i - width)
+    b = min(len(text), i + len(q) + width)
+    piece = text[a:b]
+    out, pos, pl = [], 0, piece.lower()
+    while True:
+        j = pl.find(ql, pos)
+        if j < 0:
+            out.append(escape(piece[pos:]))
+            break
+        out.append(escape(piece[pos:j]) + "<mark>" + escape(piece[j:j + len(q)]) + "</mark>")
+        pos = j + len(q)
+    return ("… " if a else "") + "".join(out) + (" …" if b < len(text) else "")
+
+
+@login_required
+def search(request):
+    """Find a word in every transcript (Bangla, clean version and English)."""
+    from django.utils.safestring import mark_safe
+
+    q = " ".join(request.GET.get("q", "").split())[:100]
+    groups, total = [], 0
+    if len(q) >= 2:
+        ql = q.lower()
+        for job in Job.objects.filter(user=request.user).exclude(segments=[]).order_by("-created_at"):
+            hits = []
+            for i, s in enumerate(job.segments or []):
+                if s.get("gap"):
+                    continue
+                for key in ("bn", "en", "bn_clean"):
+                    text = s.get(key) or ""
+                    if ql in text.lower():
+                        hits.append({"i": i, "start": s["start"], "speaker": s["speaker"], "lang": key,
+                                     "html": mark_safe(_snippet(text, q))})
+                        break
+            if hits:
+                total += len(hits)
+                groups.append({"job": job, "count": len(hits), "hits": hits[:25]})
+    return render(request, "transcription/search.html", {"q": q, "groups": groups, "total": total})

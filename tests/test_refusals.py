@@ -144,7 +144,7 @@ def test_typing_a_gap_puts_it_in_the_transcript_and_word(client, user, tone_file
     job.refresh_from_db()
     assert job.gap_count == 0 and job.segments[1]["bn"] == "হাতে লেখা অংশ" and job.segments[1]["manual"]
     doc = Document(io.BytesIO(b"".join(client.get(reverse("job_download", args=[job.public_id, "docx"])).streaming_content)))
-    assert "হাতে লেখা অংশ" in "\n".join(p.text for p in doc.paragraphs)
+    assert "হাতে লেখা অংশ" in "\n".join(c.text for t in doc.tables for r in t.rows for c in r.cells)
 
 
 def test_try_again_fills_the_gap(client, user, tone_file, fake_gemini, settings, monkeypatch):

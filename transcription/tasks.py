@@ -149,6 +149,42 @@ def clean_job(job_id):
     _desktop_event(job, "cleaned")
 
 
+@shared_task(acks_late=True, max_retries=0, time_limit=60 * 30)
+def summarize_job(job_id):
+    """Make the AI summary, themes and key quotes of a finished transcript (job.summary)."""
+    job = Job.objects.filter(pk=job_id).first()
+    if not job or not job.segments:
+        return
+    lang = (job.summary or {}).get("lang", "bn")
+    segs = [{"i": i, "speaker": s["speaker"], "bn": s.get("bn", "")}
+            for i, s in enumerate(job.segments) if not s.get("gap") and s.get("bn")]
+    try:
+        with gemini.use_key(job.gemini_key_id):
+            data = gemini.summarise(segs, job.get_interview_type_display(), lang)
+    except Exception as exc:
+        log.exception("Summary for job %s failed", job.pk)
+        job.refresh_from_db()
+        job.summary = dict(job.summary or {}, state="failed", error=str(exc)[:400])
+        job.save(update_fields=["summary"])
+        return
+    job.refresh_from_db()
+    quotes = []
+    for q in data.get("quotes", [])[:8]:
+        i, text = q.get("i"), (q.get("quote") or "").strip().strip('"“”')
+        if not isinstance(i, int) or not 0 <= i < len(job.segments) or job.segments[i].get("gap"):
+            continue
+        seg = job.segments[i]
+        if not text or text not in seg.get("bn", ""):
+            continue  # only quotes that really are in the transcript
+        quotes.append({"i": i, "text": text, "speaker": seg["speaker"], "start": seg["start"],
+                       "en": seg.get("en", "") if len(text) > 0.7 * len(seg.get("bn", "")) else ""})
+    job.summary = {"state": "done", "lang": lang, "made": timezone.now().isoformat(timespec="seconds"),
+                   "points": [p.strip() for p in data.get("points", []) if p.strip()][:10],
+                   "themes": [t.strip() for t in data.get("themes", []) if t.strip()][:10],
+                   "quotes": quotes}
+    job.save(update_fields=["summary"])
+
+
 def _find_gap(job, start):
     for i, seg in enumerate(job.segments or []):
         if seg.get("gap") and abs(seg["start"] - start) < 0.05:

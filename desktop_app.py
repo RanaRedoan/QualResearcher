@@ -1,4 +1,4 @@
-"""QualResearcher for Windows: starts the app on this computer and shows it in its own window.
+"""Scribeloom (formerly QualResearcher) for Windows: starts the app on this computer and shows it in its own window.
 
 Built into QualResearcher.exe by PyInstaller (see packaging/). For developers:
     python desktop_app.py             open the app window
@@ -15,7 +15,9 @@ import urllib.request
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-APP_NAME = "QualResearcher"
+APP_NAME = "Scribeloom"
+# The program file is still QualResearcher.exe, and the data folder and the single-instance name keep
+# the old name too, so updating from QualResearcher keeps pinned shortcuts, data and settings working.
 
 
 def root() -> Path:
@@ -106,11 +108,19 @@ def already_running() -> bool:
     return ctypes.windll.kernel32.GetLastError() == 183  # ERROR_ALREADY_EXISTS
 
 
+# Fonts put in the user's Windows fonts (no admin rights needed) so Word shows exports as in the app.
+WORD_FONTS = {"Inter-Regular.ttf": "Inter", "Inter-SemiBold.ttf": "Inter SemiBold", "Inter-Bold.ttf": "Inter Bold",
+              "NotoSansBengali-Regular.ttf": "Noto Sans Bengali",
+              "NotoSansBengali-SemiBold.ttf": "Noto Sans Bengali SemiBold",
+              "NotoSansBengali-Bold.ttf": "Noto Sans Bengali Bold"}
+
+
 def install_fonts(data_dir: Path):
-    """Put Hind Siliguri in the user's fonts once, so Word shows the Bangla transcript properly."""
+    """Put Inter and Noto Sans Bengali in the user's fonts once, so Word shows the transcript properly.
+    (Version 1.0 installed Hind Siliguri; it is left in place for Word files made back then.)"""
     if os.name != "nt":
         return
-    flag = data_dir / "fonts-installed.flag"
+    flag = data_dir / "fonts-installed-2.flag"
     if flag.exists():
         return
     try:
@@ -121,28 +131,32 @@ def install_fonts(data_dir: Path):
         dest = Path(os.environ["LOCALAPPDATA"]) / "Microsoft" / "Windows" / "Fonts"
         dest.mkdir(parents=True, exist_ok=True)
         key = winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows NT\CurrentVersion\Fonts")
-        for ttf in (root() / "fonts").glob("*.ttf"):
-            target = dest / ttf.name
+        for file_name, name in WORD_FONTS.items():
+            ttf = root() / "fonts" / file_name
+            if not ttf.exists():
+                continue
+            target = dest / file_name
             if not target.exists():
                 shutil.copyfile(ttf, target)
-            style = ttf.stem.replace("HindSiliguri-", "")
-            winreg.SetValueEx(key, f"Hind Siliguri {style} (TrueType)", 0, winreg.REG_SZ, str(target))
+            winreg.SetValueEx(key, f"{name} (TrueType)", 0, winreg.REG_SZ, str(target))
             ctypes.windll.gdi32.AddFontResourceW(str(target))
         winreg.CloseKey(key)
         flag.write_text("ok", encoding="utf-8")
     except Exception:
-        logging.getLogger(__name__).exception("Could not install the Hind Siliguri font")
+        logging.getLogger(__name__).exception("Could not install the Word fonts")
 
 
 class JsApi:
     """Called from the page as window.pywebview.api.<name>(…)."""
 
     def choose_save_path(self, suggested_name, folder, kind="docx"):
-        """Windows "Save As" box for a Word file (kind "docx") or a bill (kind "pdf").
+        """Windows "Save As" box for an export: kind is docx, xlsx, txt, srt or pdf (a bill).
         Returns the chosen path, or "" if cancelled."""
         import webview
 
-        ext, label = (".pdf", "PDF document (*.pdf)") if kind == "pdf" else (".docx", "Word document (*.docx)")
+        ext, label = {"pdf": (".pdf", "PDF document (*.pdf)"), "xlsx": (".xlsx", "Excel workbook (*.xlsx)"),
+                      "txt": (".txt", "Text file (*.txt)"), "srt": (".srt", "Subtitles (*.srt)")}.get(
+            kind, (".docx", "Word document (*.docx)"))
         dialog = getattr(getattr(webview, "FileDialog", None), "SAVE", None) or webview.SAVE_DIALOG
         start = folder if folder and Path(folder).is_dir() else str(Path.home() / "Documents")
         result = webview.windows[0].create_file_dialog(
@@ -206,7 +220,16 @@ def selftest() -> int:
         assert len(chunks) == 1 and chunks[0].path.exists(), "ffmpeg could not convert audio"
     job = Job(title="Self test", interview_type="IDI", duration_seconds=3, status="done",
               segments=[{"start": 0.0, "speaker": "Respondent", "bn": "পরীক্ষা"}], original_filename="t.mp3")
-    assert len(report.build_docx(job).getvalue()) > 5000
+    for layout in report.LAYOUTS:
+        assert len(report.build_docx(job, layout).getvalue()) > 5000, f"could not make the {layout} Word file"
+    from transcription import exports
+
+    assert exports.build_xlsx(job)[:2] == b"PK", "could not make the Excel file"
+    assert exports.build_srt(job) and exports.build_qda_text(job), "could not make the text exports"
+    for name in WORD_FONTS:
+        assert (root() / "fonts" / name).exists(), f"font {name} is missing"
+    with urllib.request.urlopen(base + "/static/fonts/NotoSansBengali-Variable.woff2") as r:  # noqa: S310
+        assert len(r.read()) > 100000, "the app's Bangla font is missing"
 
     from invoices.models import Invoice, InvoiceItem
     from invoices.pdf import build_pdf

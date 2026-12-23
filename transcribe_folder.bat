@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-title QualResearcher - transcribe a whole folder
+title Scribeloom - transcribe a whole folder
 cd /d "%~dp0"
 rem Python packages live outside this folder (it may be inside Google Drive)
 set "VENV=%LOCALAPPDATA%\Kothon\venv"

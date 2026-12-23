@@ -1,6 +1,6 @@
 # Gemini API key বানানোর নিয়ম
 
-QualResearcher ট্রান্সক্রিপ্ট বানাতে Google-এর Gemini ব্যবহার করে। এর জন্য প্রত্যেককে নিজের একটা **API key** দিতে হয়। key হলো একটা লম্বা গোপন কোড, যেটা দিয়ে Google বোঝে কাজটা কার অ্যাকাউন্টে হচ্ছে।
+Scribeloom ট্রান্সক্রিপ্ট বানাতে Google-এর Gemini ব্যবহার করে। এর জন্য প্রত্যেককে নিজের একটা **API key** দিতে হয়। key হলো একটা লম্বা গোপন কোড, যেটা দিয়ে Google বোঝে কাজটা কার অ্যাকাউন্টে হচ্ছে।
 
 সময় লাগবে ৫ মিনিটের মতো। লাগবে একটা Gmail/Google অ্যাকাউন্ট।
 
@@ -16,7 +16,7 @@ QualResearcher ট্রান্সক্রিপ্ট বানাতে Goo
 
 key সাধারণত `AQ.` বা `AIza` দিয়ে শুরু হয়, আর বেশ লম্বা।
 
-## ২. QualResearcher-এ বসান
+## ২. Scribeloom-এ বসান
 
 1. অ্যাপের **Welcome** পেজে (বা পরে **Settings → Gemini API keys → Add another key**) key টা পেস্ট করুন।
 2. **Test key** চাপুন। "The key works." দেখালে হয়ে গেল।

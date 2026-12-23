@@ -57,7 +57,7 @@ def whats_new(body: str, version: str) -> list[str]:
 
 def _fetch_latest() -> dict:
     req = urllib.request.Request(API.format(repo=settings.GITHUB_REPO),
-                                 headers={"Accept": "application/vnd.github+json", "User-Agent": "QualResearcher"})
+                                 headers={"Accept": "application/vnd.github+json", "User-Agent": "Scribeloom"})
     with urllib.request.urlopen(req, timeout=6) as resp:  # noqa: S310 — fixed https URL
         return json.loads(resp.read().decode("utf-8"))
 
@@ -140,11 +140,11 @@ def start_download() -> dict:
 
 
 def _download_worker(info: dict):
-    target = updates_dir() / (Path(info.get("asset_name") or "").name or f"QualResearcher-Setup-{info['version']}.exe")
+    target = updates_dir() / (Path(info.get("asset_name") or "").name or f"Scribeloom-Setup-{info['version']}.exe")
     part = target.with_suffix(".part")
     sha = hashlib.sha256()
     try:
-        req = urllib.request.Request(info["asset_url"], headers={"User-Agent": "QualResearcher",
+        req = urllib.request.Request(info["asset_url"], headers={"User-Agent": "Scribeloom",
                                                                  "Accept": "application/octet-stream"})
         with urllib.request.urlopen(req, timeout=30) as resp, open(part, "wb") as out:  # noqa: S310
             if not resp.geturl().startswith(ALLOWED_HOSTS):
@@ -194,7 +194,7 @@ def install() -> dict:
 def clean_old_installers():
     """Delete installers left from earlier updates (called at app start)."""
     try:
-        for f in updates_dir().glob("QualResearcher-Setup-*"):
+        for f in [*updates_dir().glob("QualResearcher-Setup-*"), *updates_dir().glob("Scribeloom-Setup-*")]:
             if time.time() - f.stat().st_mtime > 3600:
                 f.unlink(missing_ok=True)
     except OSError:

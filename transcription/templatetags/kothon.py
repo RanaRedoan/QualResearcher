@@ -21,6 +21,14 @@ def bn_label(label):
 
 
 @register.filter
+def is_lead(seg):
+    """True for the interviewer / moderator turn, also after the speakers were renamed."""
+    from transcription.report import is_lead as lead
+
+    return lead(seg or {})
+
+
+@register.filter
 def ago(value):
     """'just now', '5 minutes ago', '3 days ago'."""
     from django.utils import timezone

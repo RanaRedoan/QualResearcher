@@ -11,17 +11,17 @@
     </div>
     {% if job.status == "done" %}
     <div class="downloads">
-      <span class="export-set" data-version="verbatim"{% if job.has_clean and default_version == "clean" %} hidden{% endif %}>
-      {% if DESKTOP %}{% include "transcription/_export.html" with kind="docx" label=word_label cls="" title="Choose where to save, then it opens in Word" save_name=export_names.docx %}
-      {% else %}{% include "transcription/_export.html" with kind="docx" label="Word" cls="" %}{% endif %}
-      {% include "transcription/_export.html" with kind="docx-ts" label="With timestamps…" cls="secondary" save_name=export_names.docx_ts %}
-      {% if job.has_english %}{% include "transcription/_export.html" with kind="docx-table" label="Side by side…" cls="secondary" save_name=export_names.docx_table %}{% endif %}
+      {% for set in export_sets %}
+      <span class="export-set" data-version="{{ set.version }}"{% if set.hidden %} hidden{% endif %}>
+        {% for it in set.items %}{% if not it.menu %}{% include "transcription/_export.html" with kind=it.kind label=it.label cls=forloop.first|yesno:",secondary" title=it.title save_name=it.save_name save_kind=it.save_kind %}{% endif %}{% endfor %}
+        <details class="more-menu">
+          <summary class="btn secondary" title="Other layouts and file types">More formats</summary>
+          <div class="menu" role="menu">
+            {% for it in set.items %}{% if it.menu %}{% include "transcription/_export.html" with kind=it.kind label=it.label cls="menu-item" title=it.title save_name=it.save_name save_kind=it.save_kind %}{% endif %}{% endfor %}
+          </div>
+        </details>
       </span>
-      {% if job.has_clean %}<span class="export-set" data-version="clean"{% if default_version != "clean" %} hidden{% endif %}>
-      {% include "transcription/_export.html" with kind="docx-clean" label="Save as Word (Clean)…" cls="" title="Choose where to save, then it opens in Word" save_name=export_names.docx_clean %}
-      {% include "transcription/_export.html" with kind="docx-ts-clean" label="With timestamps…" cls="secondary" save_name=export_names.docx_ts_clean %}
-      {% if job.has_english %}{% include "transcription/_export.html" with kind="docx-table-clean" label="Side by side…" cls="secondary" save_name=export_names.docx_table_clean %}{% endif %}
-      </span>{% endif %}
+      {% endfor %}
     </div>
     {% endif %}
   </div>
@@ -88,7 +88,7 @@
         <div class="transcript live" id="live">
           {% for seg in job.available_segments %}
           {% if seg.gap %}{% include "transcription/_gap.html" with actions=False %}{% else %}
-          <div class="turn{% if seg.speaker == 'Interviewer' or seg.speaker == 'Moderator' %} q{% endif %}{% if seg.uncertain %} uncertain{% endif %}">
+          <div class="turn{% if seg|is_lead %} q{% endif %}{% if seg.uncertain %} uncertain{% endif %}">
             <div class="who"><span class="role">{{ seg.speaker|bn_label }}</span> <span class="t">{{ seg.start|hms }}</span></div>
             <div class="text">{{ seg.bn }}</div>
           </div>
@@ -113,6 +113,75 @@
     </div>
     {% endif %}
     {% if job.uncertain_count %}<div class="notice warning small">{{ job.uncertain_count }} passage{{ job.uncertain_count|pluralize }} {{ job.uncertain_count|pluralize:"was,were" }} hard to hear (underlined in yellow). Please check against the audio.</div>{% endif %}
+
+    {% with sm=summary %}
+    <details class="tool" id="summary"{% if sm.state == "running" or sm.state == "failed" or request.GET.open == "summary" %} open{% endif %}>
+      <summary><strong>Summary and key quotes</strong>
+        <span class="sub">{% if sm.state == "done" %}Ready · {{ sm.points|length }} points, {{ sm.quotes|length }} quotes{% elif sm.state == "running" %}Making it now…{% elif sm.state == "failed" %}Could not be made{% else %}Made by AI in about a minute{% endif %}</span></summary>
+      <div class="tool-body">
+        {% if sm.state == "done" %}
+          <div id="summary-text">
+          <h3>Summary</h3>
+          <ul class="summary-list">{% for p in sm.points %}<li>{{ p }}</li>{% endfor %}</ul>
+          {% if sm.themes %}<h3>Main themes</h3><div class="theme-tags">{% for t in sm.themes %}<span>{{ t }}</span>{% endfor %}</div>{% endif %}
+          {% if sm.quotes %}<h3>Key quotes</h3>
+          {% for qt in sm.quotes %}<blockquote class="quote">“{{ qt.text }}”{% if qt.en %}<small style="font-size:.78rem;color:var(--ink-2)">{{ qt.en }}</small>{% endif %}<small><a href="#seg-{{ qt.i }}" class="seg-link">{{ qt.speaker|bn_label }} · {{ qt.start|hms }}</a></small></blockquote>{% endfor %}{% endif %}
+          </div>
+          <div class="tool-actions">
+            <button class="btn secondary sm" type="button" id="copy-summary">Copy</button>
+            <form method="post" action="{% url 'job_summary' job.public_id %}" class="inline-form">{% csrf_token %}
+              <select name="lang" class="sm-select" aria-label="Language"><option value="bn"{% if sm.lang != "en" %} selected{% endif %}>বাংলায়</option><option value="en"{% if sm.lang == "en" %} selected{% endif %}>In English</option></select>
+              <button class="btn ghost sm" type="submit">Make again</button></form>
+            <span class="small faint">AI summary: check it against the transcript before you use it.</span>
+          </div>
+        {% elif sm.state == "running" %}
+          <p class="small muted" style="margin:.2rem 0 0"><span class="live-dot"></span> Reading the transcript and writing the summary. This page updates by itself.</p>
+        {% else %}
+          {% if sm.state == "failed" %}<div class="notice warning small">The summary could not be made{% if sm.error %}: {{ sm.error|truncatechars:200 }}{% endif %}. Try again.</div>{% endif %}
+          <p class="small muted" style="margin:.2rem 0 .7rem">A short summary of what was said, the main themes, and telling quotes with their time, so you can find them in the transcript.</p>
+          <form method="post" action="{% url 'job_summary' job.public_id %}" class="inline-form">{% csrf_token %}
+            <select name="lang" class="sm-select" aria-label="Language"><option value="bn" selected>বাংলায়</option><option value="en">In English</option></select>
+            <button class="btn sm" type="submit">Make summary</button>
+          </form>
+        {% endif %}
+      </div>
+    </details>
+    {% endwith %}
+
+    <details class="tool" id="speakers">
+      <summary><strong>Speakers and words</strong>
+        <span class="sub">{% for name, n, pct in speaker_stats|slice:":3" %}{{ name|bn_label }} {{ pct }}%{% if not forloop.last %} · {% endif %}{% endfor %}</span></summary>
+      <div class="tool-body">
+        <h3>Who spoke how much</h3>
+        <div class="talk">
+          {% for name, n, pct in speaker_stats %}
+          <span class="bn-name">{{ name|bn_label }}</span><span class="bar{% if name in lead_names %} lead{% endif %}"><span style="width:{{ pct }}%"></span></span><span class="n">{{ pct }}% · {{ n }} words</span>
+          {% endfor %}
+        </div>
+        <h3>Rename speakers</h3>
+        <form method="post" action="{% url 'job_rename_speakers' job.public_id %}">{% csrf_token %}
+          <div class="rename-grid">
+            {% for name in spoken %}
+            <span class="from">{{ name|bn_label }}</span><span class="arrow">→</span>
+            <input type="hidden" name="old_{{ forloop.counter0 }}" value="{{ name }}">
+            <input type="text" name="name_{{ forloop.counter0 }}" maxlength="60" placeholder="{{ name }}" aria-label="New name for {{ name }}">
+            {% endfor %}
+          </div>
+          <div class="tool-actions"><button class="btn secondary sm" type="submit">Save names</button>
+            <span class="small faint">e.g. R1, a pseudonym, or the right person if the AI mixed them up. Changes the transcript and every export.</span></div>
+        </form>
+        <h3>Fix a word everywhere</h3>
+        <form method="post" action="{% url 'job_replace_text' job.public_id %}" id="fix-form">{% csrf_token %}
+          <div class="fix-row">
+            <input type="text" name="find" required maxlength="100" placeholder="As the AI wrote it" aria-label="Word to change">
+            <span class="arrow" style="color:var(--ink-3)">→</span>
+            <input type="text" name="replace" maxlength="100" placeholder="Correct spelling" aria-label="Change to">
+            <button class="btn secondary sm" type="submit">Change all</button>
+          </div>
+          <div class="small faint" style="margin-top:.35rem" id="fix-count">Changes the Bangla (verbatim and clean) and the English text.</div>
+        </form>
+      </div>
+    </details>
 
     {% include "transcription/_ai_note.html" %}
     <section class="panel" id="done-panel">
@@ -147,7 +216,7 @@
         <div class="transcript view-both{% if job.has_clean %} ver-{{ default_version }}{% endif %}" id="transcript">
           {% for seg in job.segments %}
           {% if seg.gap %}{% include "transcription/_gap.html" with actions=True %}{% else %}
-          <div class="turn{% if seg.speaker == 'Interviewer' or seg.speaker == 'Moderator' %} q{% endif %}{% if seg.uncertain %} uncertain{% endif %}{% if seg.manual %} manual{% endif %}">
+          <div class="turn{% if seg|is_lead %} q{% endif %}{% if seg.uncertain %} uncertain{% endif %}{% if seg.manual %} manual{% endif %}" id="seg-{{ forloop.counter0 }}">
             <div class="who"><span class="role">{{ seg.speaker|bn_label }}</span> <span class="t">{{ seg.start|hms }}{% if seg.manual %} · typed{% endif %}</span></div>
             {% if job.has_clean %}<div class="text v-verbatim">{{ seg.bn }}</div>
             <div class="text v-clean{% if not seg.bn_clean %} empty{% endif %}">{{ seg.bn_clean }}</div>
@@ -206,8 +275,65 @@
   });
   if (removed) removed.addEventListener("change", apply);
   apply();
+
+  // "More formats": close when clicking elsewhere, or after choosing
+  document.addEventListener("click", function (e) {
+    document.querySelectorAll(".more-menu[open]").forEach(function (m) { if (!m.contains(e.target)) m.open = false; });
+  });
+  document.querySelectorAll(".more-menu form, .more-menu a").forEach(function (el) {
+    el.addEventListener(el.tagName === "FORM" ? "submit" : "click", function () {
+      var m = el.closest(".more-menu"); setTimeout(function () { m.open = false; }, 0);
+    });
+  });
+
+  // jump to a turn (from search results or a quote): scroll it into view and flash it
+  function showSeg(id) {
+    var el = document.getElementById(id);
+    if (!el) return;
+    el.scrollIntoView({block: "center"});
+    el.classList.add("hl"); setTimeout(function () { el.classList.remove("hl"); }, 2500);
+  }
+  if (/^#seg-\d+$/.test(location.hash)) setTimeout(function () { showSeg(location.hash.slice(1)); }, 50);
+  document.querySelectorAll("a.seg-link").forEach(function (a) {
+    a.addEventListener("click", function (e) { e.preventDefault(); showSeg(a.getAttribute("href").slice(1)); });
+  });
+
+  // copy the summary as plain text
+  var copy = document.getElementById("copy-summary");
+  if (copy) copy.addEventListener("click", function () {
+    var box = document.getElementById("summary-text"), lines = [];
+    box.querySelectorAll("h3, li, .theme-tags, blockquote").forEach(function (el) {
+      if (el.tagName === "LI") lines.push("• " + el.textContent.trim());
+      else if (el.tagName === "H3") lines.push((lines.length ? "\n" : "") + el.textContent.trim());
+      else if (el.classList.contains("theme-tags")) lines.push([].map.call(el.children, function (t) { return t.textContent; }).join(", "));
+      else lines.push(el.textContent.replace(/\s+/g, " ").trim());
+    });
+    var text = lines.join("\n");
+    (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(function () {
+      copy.textContent = "Copied";
+    }).catch(function () {
+      var t = document.createElement("textarea"); t.value = text; document.body.appendChild(t); t.select();
+      document.execCommand("copy"); t.remove(); copy.textContent = "Copied";
+    });
+    setTimeout(function () { copy.textContent = "Copy"; }, 2000);
+  });
+
+  // "Fix a word everywhere": say how many places will change before doing it
+  var fix = document.getElementById("fix-form");
+  if (fix) fix.addEventListener("submit", function (e) {
+    var find = fix.elements.find.value.trim(), repl = fix.elements.replace.value.trim(), n = 0;
+    if (!find) return;
+    box.querySelectorAll(".turn").forEach(function (t) {
+      [t.querySelector(".v-verbatim") || t.querySelector(".text"), t.querySelector(".en")].forEach(function (el) {
+        if (el) n += el.textContent.split(find).length - 1;
+      });
+    });
+    if (!n) { e.preventDefault(); document.getElementById("fix-count").textContent = "“" + find + "” is not in this transcript."; return; }
+    if (!confirm("Change “" + find + "” to “" + (repl || "(nothing)") + "” in " + n + " place" + (n === 1 ? "" : "s") + "?")) e.preventDefault();
+  });
 })();
 </script>
+{% if summary.state == "running" %}<script>setTimeout(function () { location.reload(); }, 5000);</script>{% endif %}
 {% endif %}
 {% if job.status != "done" %}
 <script>

@@ -1,10 +1,12 @@
-; Inno Setup script for the QualResearcher Windows installer.
-;   iscc /DAppVersion=1.0.0 packaging\installer.iss
+; Inno Setup script for the Scribeloom (formerly QualResearcher) Windows installer.
+;   iscc /DAppVersion=1.1.0 packaging\installer.iss
 ; Installs for the current user only (no admin rights needed) into
-; %LOCALAPPDATA%\Programs\QualResearcher. Transcripts and settings live in
-; %LOCALAPPDATA%\QualResearcher and are kept when the app is updated or removed.
+; %LOCALAPPDATA%\Programs\Scribeloom (an update keeps the old QualResearcher folder).
+; Transcripts and settings live in %LOCALAPPDATA%\QualResearcher and are kept when the app
+; is updated or removed. The program file keeps its old name, QualResearcher.exe, so shortcuts
+; pinned to the taskbar before the rename keep working.
 
-#define AppName "QualResearcher"
+#define AppName "Scribeloom"
 #ifndef AppVersion
   #define AppVersion "1.0.0"
 #endif
@@ -24,7 +26,7 @@ DisableProgramGroupPage=yes
 DisableDirPage=yes
 PrivilegesRequired=lowest
 OutputDir=..\Output
-OutputBaseFilename=QualResearcher-Setup-{#AppVersion}
+OutputBaseFilename=Scribeloom-Setup-{#AppVersion}
 SetupIconFile=icon.ico
 UninstallDisplayIcon={app}\QualResearcher.exe
 UninstallDisplayName={#AppName}
@@ -45,6 +47,9 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 [InstallDelete]
 ; remove the previous version's program files so nothing old is left behind on update
 Type: filesandordirs; Name: "{app}\_internal"
+; shortcuts that still carry the old name (QualResearcher); new ones named Scribeloom are made below
+Type: files; Name: "{autoprograms}\QualResearcher.lnk"
+Type: files; Name: "{autodesktop}\QualResearcher.lnk"
 
 [Files]
 Source: "..\dist\QualResearcher\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

@@ -1,4 +1,4 @@
-# Developing QualResearcher
+# Developing Scribeloom
 
 The app is a Django project. The same code runs three ways, chosen by `APP_MODE`:
 

@@ -112,6 +112,7 @@ def app_settings(request):
         store.save(
             name=request.POST.get("name", "").strip()[:150],
             english_words=request.POST.get("english_words", "bangla"),
+            glossary=request.POST.get("glossary", "").strip()[:3000],
             export_dir="" if not export_dir or export_dir == str(settings.DEFAULT_EXPORT_DIR) else export_dir,
             **{f: request.POST.get(f, "")[:600] for f in ("provider_name", "provider_tagline", "provider_email",
                                                          "provider_phone", "payment_details", "invoice_prefix")},
@@ -197,7 +198,7 @@ def _unique(path: Path) -> Path:
 @login_required
 @require_POST
 def save_word(request, public_id, kind):
-    """Write the Word file into the export folder, then open it in Word."""
+    """Write the export (Word, Excel, text or subtitles) where the user chose, then open it."""
     job = get_object_or_404(Job, public_id=public_id, user=request.user)
     result = export_file(job, kind)
     if result is None:
@@ -208,8 +209,9 @@ def save_word(request, public_id, kind):
     try:
         if chosen:  # picked in the Windows "Save As" box, which already asked about replacing a file
             target = Path(chosen)
-            if not target.is_absolute() or target.suffix.lower() != ".docx" or not target.parent.is_dir():
-                messages.error(request, "That place can't be used. Choose a folder that exists and a name ending in .docx.")
+            ext = Path(filename).suffix.lower()
+            if not target.is_absolute() or target.suffix.lower() != ext or not target.parent.is_dir():
+                messages.error(request, f"That place can't be used. Choose a folder that exists and a name ending in {ext}.")
                 return redirect(job)
             if target.parent != store.export_dir():
                 store.save(export_dir=str(target.parent))  # next time the box opens in this folder
@@ -220,12 +222,15 @@ def save_word(request, public_id, kind):
         target.write_bytes(buf.getvalue())
         mark_exported(job)
     except OSError as exc:
-        messages.error(request, f"Could not save the Word file: {exc}. Is it open in Word? Close it, or choose another name.")
+        messages.error(request, f"Could not save the file: {exc}. Is it open in Word or Excel? Close it, or choose another name.")
         return redirect(job)
     request.session["last_export"] = {"job": str(job.public_id), "path": str(target), "name": target.name,
                                       "folder": str(target.parent)}
     if request.POST.get("open", "1") == "1":
-        _open(target)
+        if target.suffix.lower() in (".docx", ".xlsx"):
+            _open(target)  # Word / Excel
+        else:
+            _reveal(target)  # text and subtitle files are for other programs: show where they are
     return redirect(job)
 
 

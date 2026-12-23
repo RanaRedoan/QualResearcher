@@ -15,4 +15,8 @@ urlpatterns = [
     path("jobs/<uuid:public_id>/gap/<str:start>/audio/", views.gap_audio, name="job_gap_audio"),
     path("jobs/<uuid:public_id>/gap/<str:start>/retry/", views.gap_retry, name="job_gap_retry"),
     path("jobs/<uuid:public_id>/gap/<str:start>/fill/", views.gap_fill, name="job_gap_fill"),
+    path("jobs/<uuid:public_id>/speakers/", views.rename_speakers, name="job_rename_speakers"),
+    path("jobs/<uuid:public_id>/replace/", views.replace_text, name="job_replace_text"),
+    path("jobs/<uuid:public_id>/summary/", views.summarize, name="job_summary"),
+    path("search/", views.search, name="search"),
 ]

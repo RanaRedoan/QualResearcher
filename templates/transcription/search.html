@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% load kothon %}
+{% block title %}Search{% if q %}: {{ q }}{% endif %} — {{ SITE_NAME }}{% endblock %}
+{% block content %}
+<div class="wrap search-page">
+  <h1>Search inside transcripts</h1>
+  <form class="search-form" method="get" action="{% url 'search' %}" role="search">
+    <input type="search" name="q" value="{{ q }}" placeholder="A word or phrase, in Bangla or English" aria-label="Search" autofocus>
+    <button class="btn" type="submit">Search</button>
+  </form>
+  {% if q|length >= 2 %}
+    {% if groups %}
+      <p class="small muted">{{ total }} match{{ total|pluralize:"es" }} in {{ groups|length }} transcript{{ groups|length|pluralize }}.</p>
+      {% for g in groups %}
+      <div class="group-head">
+        <a class="title" href="{{ g.job.get_absolute_url }}" style="font-weight:650;font-size:.95rem;color:var(--ink)">{{ g.job.title }}</a>
+        <span class="small faint">{{ g.job.badge }} · {{ g.count }} match{{ g.count|pluralize:"es" }}</span>
+      </div>
+      {% for h in g.hits %}
+      <div class="hit">
+        <a class="title" href="{{ g.job.get_absolute_url }}#seg-{{ h.i }}">{{ h.speaker|bn_label }}</a><span class="meta">{{ h.start|hms }}{% if h.lang == "en" %} · English{% elif h.lang == "bn_clean" %} · clean version{% endif %}</span>
+        <div class="line">{{ h.html }}</div>
+      </div>
+      {% endfor %}
+      {% if g.count > g.hits|length %}<p class="small faint" style="margin:.4rem 0 0">and {{ g.count|add:"-25" }} more in this transcript.</p>{% endif %}
+      {% endfor %}
+    {% else %}
+      <p class="muted">No transcript has “{{ q }}”. Try another spelling, or a shorter part of the word.</p>
+    {% endif %}
+  {% elif q %}
+    <p class="muted small">Type at least two letters.</p>
+  {% else %}
+    <p class="muted small">Searches the Bangla, the clean version and the English translation of every transcript.</p>
+  {% endif %}
+</div>
+{% endblock %}

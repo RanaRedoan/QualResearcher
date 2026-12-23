@@ -79,6 +79,8 @@ class Job(models.Model):
     open_gaps = models.PositiveSmallIntegerField(default=0)
     # first time a Word file was saved or downloaded (home page: "not saved as Word yet")
     exported_at = models.DateTimeField(null=True, blank=True)
+    # AI summary: {"state": "running|done|failed", "lang", "points", "themes", "quotes", "error", "started", "made"}
+    summary = models.JSONField(default=dict, blank=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
     started_at = models.DateTimeField(null=True, blank=True)

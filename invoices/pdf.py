@@ -1,7 +1,7 @@
 """The bill as a PDF, in the design approved on 6 Dec 2026 (A4, English, amounts in BDT).
 
 fpdf2 with HarfBuzz text shaping is used so that Bangla in transcript titles or client names joins
-correctly; the bundled Hind Siliguri font covers both Bangla and English."""
+correctly: Inter for English and numbers, Noto Sans Bengali (a fallback font) for Bangla letters."""
 import logging
 from pathlib import Path
 
@@ -42,24 +42,27 @@ def build_pdf(invoice) -> bytes:
             self.set_line_width(0.2)
             self.line(L, 284, R, 284)
             self.set_y(285)
-            self.set_font("Hind", "", 7.5)
+            self.set_font("Main", "", 7.5)
             self.set_text_color(*MUTED)
-            self.cell(W / 2, 5, f"QualResearcher  ·  Voucher {invoice.number}")
+            self.cell(W / 2, 5, f"Scribeloom  ·  Voucher {invoice.number}")
             self.cell(W / 2, 5, f"Page {self.page_no()} of {{nb}}", align="R")
 
     pdf = Bill("P", "mm", "A4")
     pdf.alias_nb_pages()
     pdf.set_margins(L, 16, 210 - R)
     pdf.set_auto_page_break(False)
-    pdf.add_font("Hind", "", str(fonts / "HindSiliguri-Regular.ttf"))
-    pdf.add_font("Hind", "B", str(fonts / "HindSiliguri-SemiBold.ttf"))
+    pdf.add_font("Main", "", str(fonts / "Inter-Regular.ttf"))
+    pdf.add_font("Main", "B", str(fonts / "Inter-SemiBold.ttf"))
+    pdf.add_font("NotoBn", "", str(fonts / "NotoSansBengali-Regular.ttf"))
+    pdf.add_font("NotoBn", "B", str(fonts / "NotoSansBengali-SemiBold.ttf"))
+    pdf.set_fallback_fonts(["NotoBn"], exact_match=False)
     pdf.set_text_shaping(True)
     pdf.set_title(f"Transcription bill {invoice.number}")
-    pdf.set_author(invoice.provider_name or "QualResearcher")
+    pdf.set_author(invoice.provider_name or "Scribeloom")
     pdf.add_page()
 
     def t(size, style="", color=INK):
-        pdf.set_font("Hind", style, size)
+        pdf.set_font("Main", style, size)
         pdf.set_text_color(*color)
 
     def label(x, y, text, w=60):
@@ -77,11 +80,12 @@ def build_pdf(invoice) -> bytes:
         return text + "…"
 
     # ---- header: logo left, title right
-    if logo.exists():
-        pdf.image(str(logo), x=L, y=16, w=10, h=10)
-    pdf.set_xy(L + 12.5, 17)
-    t(13.5, "B", GREEN)
-    pdf.cell(60, 8, "QualResearcher")
+    if logo.exists():  # the Scribeloom logo (waveform + name), transparent PNG
+        pdf.image(str(logo), x=L, y=17, w=52)
+    else:
+        pdf.set_xy(L, 17)
+        t(13.5, "B", GREEN)
+        pdf.cell(60, 8, "Scribeloom")
     pdf.set_xy(R - 90, 15)
     t(20, "B")
     pdf.cell(90, 9, "Transcription Bill", align="R")

@@ -1,4 +1,4 @@
-"""Django settings for QualResearcher (Bangla interview transcription SaaS).
+"""Django settings for Scribeloom (formerly QualResearcher): Bangla interview transcription.
 
 Every deploy-specific value comes from environment variables (see .env.example).
 """
@@ -37,6 +37,7 @@ DESKTOP = APP_MODE == "desktop"
 if os.getenv("KOTHON_DATA_DIR"):
     DATA_DIR = Path(os.getenv("KOTHON_DATA_DIR"))
 elif DESKTOP and os.getenv("LOCALAPPDATA"):
+    # the folder keeps its old name: transcripts, keys and bills made before the rename to Scribeloom stay put
     DATA_DIR = Path(os.environ["LOCALAPPDATA"]) / "QualResearcher"
 elif DESKTOP:
     DATA_DIR = Path.home() / ".qualresearcher"
@@ -212,9 +213,9 @@ AUTO_RETRY_MINUTES = env_int("AUTO_RETRY_MINUTES", 10)
 GEMINI_MAX_RETRIES = env_int("GEMINI_MAX_RETRIES", 6)  # per model; waits grow 5 s → 90 s (≈4 min in total)
 
 # --- Business settings ---
-SITE_NAME = os.getenv("SITE_NAME", "QualResearcher")
-if SITE_NAME.strip().lower() == "kothon":  # old default copied into .env files made before the rename
-    SITE_NAME = "QualResearcher"
+SITE_NAME = os.getenv("SITE_NAME", "Scribeloom")
+if SITE_NAME.strip().lower() in ("kothon", "qualresearcher"):  # old defaults copied into .env files before the renames
+    SITE_NAME = "Scribeloom"
 SITE_TAGLINE = os.getenv("SITE_TAGLINE", "Bangla interview transcription and English translation for researchers")
 SUPPORT_WHATSAPP = os.getenv("SUPPORT_WHATSAPP", "")  # e.g. 8801XXXXXXXXX
 BKASH_NUMBER = os.getenv("BKASH_NUMBER", "")
@@ -238,7 +239,9 @@ from .version import __version__ as APP_VERSION  # noqa: E402
 # GitHub "owner/repo" whose Releases page holds the installer; used for "Update available".
 GITHUB_REPO = os.getenv("GITHUB_REPO", "RanaRedoan/QualResearcher").strip()
 # Where "Save as Word" puts files in the desktop app (can be changed in Settings).
-DEFAULT_EXPORT_DIR = Path.home() / "Documents" / "QualResearcher"
+# Word files: people who already have a "QualResearcher" folder keep using it; new users get "Scribeloom"
+_OLD_EXPORT_DIR = Path.home() / "Documents" / "QualResearcher"
+DEFAULT_EXPORT_DIR = _OLD_EXPORT_DIR if _OLD_EXPORT_DIR.is_dir() else Path.home() / "Documents" / "Scribeloom"
 DEVELOPER_NAME = "Rana Redoan"
 DEVELOPER_URL = "https://github.com/RanaRedoan"
 DEVELOPER_EMAIL = "redoanhossain630@gmail.com"

@@ -63,11 +63,11 @@
     </section>
 
     <section class="set-group">
-      <h2>Word files</h2>
+      <h2>Saved files</h2>
       <div class="field">
-        <label for="id_export_dir">Save Word files in this folder</label>
+        <label for="id_export_dir">Save exported files in this folder</label>
         <input type="text" name="export_dir" id="id_export_dir" value="{% if cfg.export_dir %}{{ cfg.export_dir }}{% else %}{{ default_export }}{% endif %}">
-        <div class="help">“Save as Word…” and “Save as PDF…” open a Save box in this folder. The folder you pick there is remembered here.</div>
+        <div class="help">“Save as Word…”, “More formats” and “Save as PDF…” open a Save box in this folder. The folder you pick there is remembered here.</div>
       </div>
     </section>
 
@@ -78,6 +78,11 @@
         <label class="radio"><input type="radio" name="english_words" value="bangla" {% if cfg.english_words != "latin" %}checked{% endif %}> In Bangla script (লোন, এনজিও)</label>
         <label class="radio"><input type="radio" name="english_words" value="latin" {% if cfg.english_words == "latin" %}checked{% endif %}> In English letters (loan, NGO)</label>
       </fieldset>
+      <div class="field" style="margin-top:1rem">
+        <label for="id_glossary">Words to spell this way</label>
+        <textarea name="glossary" id="id_glossary" rows="4" placeholder="শ্রীমঙ্গল, BRAC, কিস্তি, ASA, সর্দার">{{ cfg.glossary }}</textarea>
+        <div class="help">Names of people, places, organisations and local words, separated by commas or one per line. The AI writes them exactly like this in every new transcript.</div>
+      </div>
     </section>
 
     <div class="set-actions"><button class="btn" type="submit">Save settings</button></div>

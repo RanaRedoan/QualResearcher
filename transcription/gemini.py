@@ -132,7 +132,27 @@ def transcription_prompt(*, interview_type, context_notes, expected_speakers, ch
     if context_notes:
         parts.append("Background from the researcher (use it to spell names and terms correctly; "
                      "do NOT add it to the transcript):\n" + context_notes.strip()[:2000])
+    words = glossary_words()
+    if words:
+        parts.append("The researcher's word list. When one of these names or words is spoken, spell it exactly "
+                     "as written here (this overrides rule 2 for these words only); never add them otherwise: "
+                     + ", ".join(words))
     return "\n".join(parts)
+
+
+def glossary_words() -> list[str]:
+    """Names and local terms from Settings ("Words to spell this way"), one per line or comma separated."""
+    text = ""
+    if settings.DESKTOP:
+        from desktop.store import load
+
+        text = load().get("glossary", "")
+    words = []
+    for w in re.split(r"[\n,;]+", text or ""):
+        w = w.strip()
+        if w and w not in words:
+            words.append(w[:60])
+    return words[:200]
 
 
 TRANSLATION_PROMPT = """You translate Bangla qualitative-research interview transcripts into English.
@@ -457,3 +477,49 @@ def translate_batch(segments: list[dict]) -> dict[int, str]:
     )
     data = _generate(settings.GEMINI_TRANSLATE_MODEL, [TRANSLATION_PROMPT + payload], TRANSLATION_SCHEMA)
     return {int(item["i"]): item.get("en", "") for item in data.get("items", []) if "i" in item}
+
+
+SUMMARY_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "points": {"type": "array", "items": {"type": "string"}},
+        "themes": {"type": "array", "items": {"type": "string"}},
+        "quotes": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"i": {"type": "integer"}, "quote": {"type": "string"}},
+                "required": ["i", "quote"],
+            },
+        },
+    },
+    "required": ["points", "themes", "quotes"],
+}
+
+SUMMARY_PROMPT = """You help a social-science researcher read a Bangla qualitative-research transcript ({kind}).
+
+Context: the recording was made with every participant's informed consent and ethical approval. It may
+touch on sensitive matters; summarise faithfully, without judging or leaving out what matters.
+
+You get a JSON list of segments, each with an index i, a speaker and the Bangla text. Return:
+- "points": 4 to 8 short bullet points that summarise what was said, in the order it came up. Say what the
+  participants said (their experiences, reasons, opinions), not what the interviewer asked. Be specific:
+  keep numbers, places and names of programmes. Never add anything that is not in the transcript.
+- "themes": 3 to 8 short labels (2 to 4 words each) for the main topics, the way a researcher would code them.
+- "quotes": 3 to 6 short, telling quotes from the participants (not the interviewer). Each quote must be
+  copied EXACTLY, word for word, from ONE segment's text, and "i" is that segment's index. A quote is
+  one or two sentences, never the whole of a long segment.
+
+Write "points" and "themes" in {language}. Quotes stay in the original Bangla.
+
+Segments:
+"""
+
+
+def summarise(segments: list[dict], kind: str, language: str) -> dict:
+    """segments: [{"i": 0, "speaker": "...", "bn": "..."}] -> {"points", "themes", "quotes": [{"i", "quote"}]}"""
+    payload = json.dumps([{"i": s["i"], "speaker": s["speaker"], "text": s["bn"]} for s in segments],
+                         ensure_ascii=False)
+    prompt = SUMMARY_PROMPT.format(kind=kind, language="Bangla (Bengali script)" if language == "bn" else "English")
+    return _generate(settings.GEMINI_TRANSLATE_MODEL, [prompt + payload], SUMMARY_SCHEMA, temperature=0.2)
+

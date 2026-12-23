@@ -57,8 +57,10 @@ def test_home_redirects_to_dashboard_in_local_mode(client, settings):
 
 
 def _docx_text(resp):
+    """The document and all its text: paragraphs, then every table row as "cell | cell"."""
     doc = Document(io.BytesIO(b"".join(resp.streaming_content)))
-    return doc, "\n".join(p.text for p in doc.paragraphs)
+    rows = [" | ".join(c.text for c in r.cells) for t in doc.tables for r in t.rows]
+    return doc, "\n".join([p.text for p in doc.paragraphs] + rows)
 
 
 def test_local_upload_bangla_only_skips_translation(client, user, tone_file, fake_gemini, sync_runner, settings,
@@ -80,22 +82,26 @@ def test_local_upload_bangla_only_skips_translation(client, user, tone_file, fak
     page = client.get(job.get_absolute_url()).content.decode()
     assert "প্রশ্ন 1" in page and "Add English translation" in page and "প্রশ্নকারী" in page
     doc, text = _docx_text(client.get(reverse("job_download", args=[job.public_id, "docx"])))
-    assert "বাংলা ট্রান্সক্রিপ্ট" in text and "English Translation" not in text
-    assert "[00:00:05]" not in text and "উত্তরদাতা: উত্তর 1" in text
-    notice = doc.tables[0].rows[0].cells[0].text
-    assert "prepared with the help of AI" in notice and "check it manually" in notice  # red box comes first
-    assert "FDECEC" in doc.tables[0]._tbl.xml and "C62828" in doc.tables[0]._tbl.xml
-    assert doc.element.body[0].tag.endswith("}tbl")  # nothing sits above the box
-    assert any(c.text == "Gazipur" for row in doc.tables[1].rows for c in row.cells)
+    assert "বাংলা ট্রান্সক্রিপ্ট" in text and "English translation" not in text
+    assert "০০:০০:০৫" not in text and "উত্তরদাতা | উত্তর 1" in text  # speaker column, then the words
+    assert doc.paragraphs[1].text == job.title  # kind line, then the title
+    notice = next(t for t in doc.tables if "Prepared with the help of AI" in t.rows[0].cells[0].text)
+    assert "check it against the audio" in notice.rows[0].cells[0].text
+    assert "FDF3F2" in notice._tbl.xml and "C0392B" in notice._tbl.xml  # light red box, red bar
+    details = doc.tables[0]
+    assert any("Gazipur" in c.text for row in details.rows for c in row.cells)
+    assert "Inter" in doc.paragraphs[1].runs[0]._r.xml and "Noto Sans Bengali" in doc.paragraphs[1].runs[0]._r.xml
+    footer = doc.sections[0].footer.paragraphs[0]._p.xml
+    assert "NUMPAGES" in footer and job.title in footer
     _, ts_text = _docx_text(client.get(reverse("job_download", args=[job.public_id, "docx-ts"])))
-    assert "[০০:০০:০৫]" in ts_text
+    assert "০০:০০:০৫" in ts_text
 
     # add the English translation afterwards
     client.post(reverse("job_translate", args=[job.public_id]))
     job.refresh_from_db()
     assert job.has_english and job.status == Job.Status.DONE
     _, text = _docx_text(client.get(reverse("job_download", args=[job.public_id, "docx"])))
-    assert "English Translation" in text and "Respondent: EN: উত্তর 1" in text
+    assert "English translation" in text and "Respondent | EN: উত্তর 1" in text
 
 
 def test_local_upload_with_translation(client, user, tone_file, fake_gemini, sync_runner, settings,
@@ -108,7 +114,7 @@ def test_local_upload_with_translation(client, user, tone_file, fake_gemini, syn
     assert job.translate and job.status == Job.Status.DONE and job.has_english
     assert all(s["en"].startswith("EN:") for s in job.segments)
     doc, _ = _docx_text(client.get(reverse("job_download", args=[job.public_id, "docx-table"])))
-    assert doc.tables[-1].cell(0, 1).text == "বাংলা"
+    assert doc.tables[-1].cell(0, 1).text == "বাংলা" and doc.tables[-1].cell(0, 2).text == "English"
 
 
 def test_busy_google_schedules_automatic_retry(client, user, tone_file, monkeypatch, settings,

@@ -90,6 +90,31 @@ def enqueue(job_id: int, kind: str = "transcribe", delay: float = 0):
     _queue.put((job_id, kind))
 
 
+def run_aside(job_id: int, kind: str):
+    """Short extra jobs on a finished transcript (the AI summary) run in their own thread, so they
+    don't wait behind a long transcription in the queue."""
+    from .tasks import summarize_job
+
+    task = {"summary": summarize_job}[kind]
+    if settings.TASK_RUNNER == "celery":
+        task.apply_async(args=[job_id])
+        return
+
+    def run():
+        try:
+            close_old_connections()
+            task(job_id)
+        except Exception:
+            log.exception("Background %s for job %s crashed", kind, job_id)
+        finally:
+            close_old_connections()
+
+    if getattr(settings, "RUN_ASIDE_INLINE", False):  # tests
+        run()
+        return
+    threading.Thread(target=run, name=f"{kind}-{job_id}", daemon=True).start()
+
+
 def is_alive_here(job_id: int) -> bool:
     """For the thread runner: is this job still queued or running in this process?"""
     return job_id in RUNNING or job_id in QUEUED or job_id in DELAYED

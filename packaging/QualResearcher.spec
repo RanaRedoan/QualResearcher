@@ -53,7 +53,7 @@ for exe in ("ffmpeg.exe", "ffprobe.exe", "ffmpeg", "ffprobe"):
 
 hiddenimports = []
 for package in ("django", "whitenoise", "google.genai", "docx", "waitress", "dj_database_url", "dotenv",
-                "fpdf", "uharfbuzz"):
+                "fpdf", "uharfbuzz", "openpyxl"):
     hiddenimports += collect_submodules(package)
 for name in imported_modules():
     try:

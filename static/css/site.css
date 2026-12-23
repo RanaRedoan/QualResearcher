@@ -1,11 +1,8 @@
-/* QualResearcher: quiet green, document-like.
+/* Scribeloom: quiet green, document-like.
    No cards-on-cards, no gradients: hairlines, space and type do the work.
    Fonts are bundled (static/fonts) so the app also works offline. */
-@font-face { font-family: "Hind Siliguri"; font-weight: 400; font-display: swap; src: url("../fonts/HindSiliguri-Regular.woff2") format("woff2"); }
-@font-face { font-family: "Hind Siliguri"; font-weight: 500; font-display: swap; src: url("../fonts/HindSiliguri-Medium.woff2") format("woff2"); }
-@font-face { font-family: "Hind Siliguri"; font-weight: 600; font-display: swap; src: url("../fonts/HindSiliguri-SemiBold.woff2") format("woff2"); }
-@font-face { font-family: "Hind Siliguri"; font-weight: 700; font-display: swap; src: url("../fonts/HindSiliguri-Bold.woff2") format("woff2"); }
-@font-face { font-family: "Source Serif 4"; font-weight: 400 700; font-display: swap; src: url("../fonts/SourceSerif4-Variable.woff2") format("woff2"); }
+@font-face { font-family: "Inter"; font-weight: 100 900; font-display: swap; src: url("../fonts/Inter-Variable.woff2") format("woff2"); }
+@font-face { font-family: "Noto Sans Bengali"; font-weight: 100 900; font-display: swap; src: url("../fonts/NotoSansBengali-Variable.woff2") format("woff2"); }
 
 :root {
   --bg: #fbfcfa;
@@ -23,9 +20,9 @@
   --warn: #8a5a00; --warn-soft: #fdf6e3;
   --bad: #a32323; --bad-soft: #fdf0f0;
   --radius: 6px;
-  --serif: "Source Serif 4", "Georgia", "Hind Siliguri", serif;
-  --font: system-ui, "Segoe UI", -apple-system, "Hind Siliguri", sans-serif;
-  --bn: "Hind Siliguri", "Segoe UI", system-ui, sans-serif;
+  --serif: "Inter", "Noto Sans Bengali", "Segoe UI", sans-serif;  /* headings: same family, set heavier */
+  --font: "Inter", "Noto Sans Bengali", "Segoe UI", system-ui, sans-serif;
+  --bn: "Noto Sans Bengali", "Inter", "Segoe UI", sans-serif;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -41,7 +38,7 @@ a { color: var(--accent); text-decoration: none; }
 a:hover { color: var(--accent-hover); text-decoration: underline; text-underline-offset: 3px; }
 a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 h1, h2, h3 { line-height: 1.25; margin: 0 0 .4em; font-weight: 600; text-wrap: balance; }
-h1, h2 { font-family: var(--serif); letter-spacing: -.012em; }
+h1, h2 { font-family: var(--serif); letter-spacing: -.022em; font-weight: 650; }
 h1 { font-size: 1.65rem; }
 h2 { font-size: 1.25rem; }
 h3 { font-size: .95rem; letter-spacing: 0; }
@@ -655,3 +652,68 @@ table.data td.num, table.data th.num { text-align: right; font-variant-numeric: 
 .pill.cleaning { color: var(--accent); }
 .pill.cleaning::before { animation: pulse 1.6s infinite; }
 .style-options { margin-top: .9rem; }
+
+/* Scribeloom logo */
+.brand-logo { display: block; height: 21px; width: auto; }
+.side-brand .brand-logo { height: 20px; }
+.bare-brand .brand-logo { height: 26px; }
+.brand .brand-logo { height: 22px; }
+
+/* ---- 1.1: export menu, speaker tools, summary, search ---------------------------------- */
+.export-set { display: inline-flex; gap: .4rem; flex-wrap: wrap; align-items: center; }
+.more-menu { position: relative; }
+.more-menu > summary { list-style: none; }
+.more-menu > summary::-webkit-details-marker { display: none; }
+.more-menu > summary::after { content: ""; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg) translate(-2px, -1px); margin-left: .25rem; }
+.more-menu .menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 30; min-width: 250px; background: var(--surface); border: 1px solid var(--line-2); border-radius: 8px; box-shadow: 0 8px 24px rgba(20, 40, 30, .12); padding: .3rem; display: flex; flex-direction: column; }
+.more-menu .menu .inline-form, .more-menu .menu a { display: flex; width: 100%; }
+.btn.menu-item { width: 100%; justify-content: flex-start; background: transparent; border-color: transparent; color: var(--ink) !important; font-weight: 500; padding: .45rem .6rem; }
+.btn.menu-item:hover { background: var(--accent-soft); border-color: transparent; }
+
+.tool { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); margin: 0 0 .8rem; }
+.tool > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: .6rem; padding: .7rem 1rem; font-size: .86rem; }
+.tool > summary::-webkit-details-marker { display: none; }
+.tool > summary::before { content: ""; width: 6px; height: 6px; border-right: 1.5px solid var(--ink-3); border-bottom: 1.5px solid var(--ink-3); transform: rotate(-45deg); transition: transform .12s; flex: none; }
+.tool[open] > summary::before { transform: rotate(45deg); }
+.tool > summary strong { font-weight: 600; }
+.tool > summary .sub { color: var(--ink-3); font-size: .78rem; margin-left: auto; text-align: right; }
+.tool-body { padding: .2rem 1rem 1rem 2rem; }
+.tool-body h3 { font-size: .8rem; font-weight: 600; margin: .9rem 0 .45rem; color: var(--ink-2); }
+.tool-body h3:first-child { margin-top: .2rem; }
+
+.summary-list { margin: 0; padding-left: 1.1rem; font-family: var(--bn); font-size: .92rem; line-height: 1.7; }
+.summary-list li { margin-bottom: .2rem; }
+.theme-tags { display: flex; flex-wrap: wrap; gap: .35rem; }
+.theme-tags span { font-family: var(--bn); font-size: .8rem; border: 1px solid #cfe2d6; background: var(--accent-soft); border-radius: 20px; padding: .12rem .6rem; }
+.quote { border-left: 3px solid var(--accent); background: #f6faf7; padding: .45rem .8rem; margin: 0 0 .5rem; font-family: var(--bn); font-size: .9rem; line-height: 1.65; }
+.quote small { display: block; font-family: var(--font); color: var(--ink-3); font-size: .72rem; margin-top: .15rem; }
+.tool-actions { display: flex; gap: .4rem; align-items: center; flex-wrap: wrap; margin-top: .8rem; }
+
+.talk { display: grid; grid-template-columns: minmax(7rem, 12rem) 1fr auto; gap: .35rem .8rem; align-items: center; font-size: .8rem; max-width: 640px; }
+.talk .bar { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
+.talk .bar span { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
+.talk .bar.lead span { background: #8fbfa3; }
+.talk .n { color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rename-grid { display: grid; grid-template-columns: minmax(8rem, 1fr) 1.2rem minmax(8rem, 1.2fr); gap: .45rem .5rem; align-items: center; max-width: 560px; }
+.rename-grid .from { font-size: .82rem; color: var(--ink-2); background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: .38rem .6rem; font-family: var(--bn); }
+.rename-grid .arrow { color: var(--ink-3); text-align: center; }
+.rename-grid input { width: 100%; }
+.fix-row { display: flex; gap: .45rem; align-items: center; flex-wrap: wrap; }
+.fix-row input { flex: 1 1 10rem; min-width: 8rem; font-family: var(--bn); }
+
+.search-page .hit { padding: .7rem 0; border-bottom: 1px solid var(--line); }
+.search-page .hit a.title { font-weight: 600; font-size: .86rem; color: var(--ink); }
+.search-page .hit .meta { color: var(--ink-3); font-size: .74rem; margin-left: .4rem; }
+.search-page .hit .line { font-family: var(--bn); font-size: .92rem; line-height: 1.7; color: var(--ink-2); margin-top: .15rem; }
+.search-page mark { background: #d8ecdf; color: #124a2d; border-radius: 2px; padding: 0 2px; }
+.search-page .group-head { display: flex; justify-content: space-between; align-items: baseline; margin-top: 1.1rem; }
+.search-form { display: flex; gap: .5rem; max-width: 560px; margin: .6rem 0 .4rem; }
+.search-form input { flex: 1; font-family: var(--bn); }
+.list-hint { display: block; padding: .35rem .75rem; font-size: .74rem; color: var(--accent); border-bottom: 1px solid var(--line); }
+.list-hint[hidden] { display: none; }
+.turn.hl { background: #fff8d6; transition: background 1.2s; }
+.sm-select { padding: .22rem .45rem; font-size: .76rem; width: auto; border: 1px solid var(--line-2); border-radius: var(--radius); background: var(--surface); font-family: var(--bn); }
+.talk .bn-name { font-family: var(--bn); }
+.tool-body input[type=text], .search-form input { padding: .4rem .6rem; border: 1px solid var(--line-2); border-radius: var(--radius); font: inherit; font-size: .84rem; background: #fff; color: var(--ink); font-family: var(--bn); }
+.tool-body input[type=text]:focus, .search-form input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
+.tool-body .sm-select { padding: .2rem .4rem; height: 1.75rem; }

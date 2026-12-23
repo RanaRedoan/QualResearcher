@@ -13,7 +13,7 @@ from pathlib import Path
 from django.conf import settings
 
 _lock = threading.Lock()
-TEXT_FIELDS = ("name", "export_dir", "english_words", "default_key",
+TEXT_FIELDS = ("name", "export_dir", "english_words", "default_key", "glossary",
                # printed on bills
                "provider_name", "provider_tagline", "provider_email", "provider_phone", "payment_details",
                "invoice_prefix")

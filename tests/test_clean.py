@@ -96,7 +96,7 @@ def test_upload_clean_style_then_view_and_word(client, user, tone_file, fake_gem
     assert "-clean.docx" in resp["Content-Disposition"]
     doc, clean = _docx_text(resp)
     table = "\n".join(c.text for t in doc.tables for r in t.rows for c in r.cells)
-    assert "Clean verbatim: fillers" in table and "(clean verbatim)" in clean
+    assert "Clean verbatim: fillers" in table and "·  clean verbatim" in clean
     assert "[অস্পষ্ট]" in clean  # unclear marks kept
 
 

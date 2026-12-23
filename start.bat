@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-title QualResearcher - Bangla transcription
+title Scribeloom - Bangla transcription
 cd /d "%~dp0"
 rem Python packages live outside this folder (it may be inside Google Drive)
 set "VENV=%LOCALAPPDATA%\Kothon\venv"
@@ -42,14 +42,14 @@ if not exist ".env" (
   notepad ".env"
 )
 
-if not exist "%LOCALAPPDATA%\Microsoft\Windows\Fonts\HindSiliguri-Regular.ttf" (
-  echo Installing the Hind Siliguri Bangla font for Word - first run only...
+if not exist "%LOCALAPPDATA%\Microsoft\Windows\Fonts\NotoSansBengali-Regular.ttf" (
+  echo Installing the Inter and Noto Sans Bengali fonts for Word - first run only...
   powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0install_fonts.ps1"
 )
 
 python manage.py migrate --noinput >nul
 echo.
-echo  QualResearcher is running at  http://127.0.0.1:8000
+echo  Scribeloom is running at  http://127.0.0.1:8000
 echo  Keep this window open while transcribing. Close it to stop.
 echo.
 start "" "http://127.0.0.1:8000"

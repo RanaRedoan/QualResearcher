@@ -75,7 +75,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.v.outputs.version }}
-          name: QualResearcher ${{ steps.v.outputs.version }}
+          name: Scribeloom ${{ steps.v.outputs.version }}
           body_path: docs/RELEASE_NOTES.md
           make_latest: true
-          files: Output/QualResearcher-Setup-${{ steps.v.outputs.version }}.exe
+          files: Output/Scribeloom-Setup-${{ steps.v.outputs.version }}.exe
